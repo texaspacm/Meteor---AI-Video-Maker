@@ -1,0 +1,13 @@
+{
+  "name": "meteor-ai-real-estate",
+  "private": true,
+  "dependencies": {
+    "@babel/runtime": "^7.28.4",
+    "react-easy-crop": "^5.5.6"
+  },
+  "devDependencies": {
+    "autoprefixer": "^10.4.22",
+    "postcss": "^8.5.6",
+    "tailwindcss": "^4.1.17"
+  }
+}

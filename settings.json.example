@@ -1,0 +1,9 @@
+{
+  "runway": {
+    "apiKey": "your-runway-api-key-here"
+  },
+  "luma": {
+    "apiKey": "your-luma-api-key-here"
+  }
+}
+

@@ -1,0 +1,21 @@
+import { Mongo } from 'meteor/mongo';
+
+export interface Run {
+  _id?: string;
+  workflowId: string;
+  runId: string;
+  userId?: string;
+  status: 'pending' | 'running' | 'completed' | 'failed';
+  errorMessage?: string;
+  errorNodeId?: string;
+  createdAt: Date;
+  completedAt?: Date;
+  estimatedUsd?: number;
+  estimatedTokens?: number;
+  currentNodeId?: string | null;
+  currentNodeIndex?: number;
+  totalNodes?: number;
+  updatedAt?: Date;
+}
+
+export const Runs = new Mongo.Collection<Run>('runs');
