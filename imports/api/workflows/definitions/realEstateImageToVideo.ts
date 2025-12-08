@@ -17,21 +17,27 @@ export const realEstateImageToVideo = {
         { field: 'imageUrl2', label: 'Frame 2 (optional)' },
       ],
       fields: [
+        {
+          name: 'prompt',
+          label: 'Prompt',
+          type: 'textarea',
+          default: 'Create a slow cinematic camera move for a {{propertyType}}. Style: {{styleHint}}.',
+        },
         { name: 'propertyType', label: 'Property Type', type: 'text' },
         { name: 'styleHint', label: 'Style Hint', type: 'text' },
         {
           name: 'aspectRatio',
           label: 'Aspect Ratio',
           type: 'select',
-          options: ['16:9', '9:16', '1:1', '4:5', '21:9'],
-          default: '16:9',
+          options: ['9:16', '16:9', '1:1', '4:5', '21:9'],
+          default: '9:16',
         },
         {
           name: 'resolution',
           label: 'Resolution',
           type: 'select',
           options: ['720p', '1080p', '4k'],
-          default: '1080p',
+          default: '720p',
         },
         {
           name: 'duration',
@@ -47,6 +53,7 @@ export const realEstateImageToVideo = {
       id: 'motion-prompt',
       type: 'prompt-builder',
       inputs: {
+        prompt: '$input.prompt',
         propertyType: '$input.propertyType',
         styleHint: '$input.styleHint',
       },
@@ -68,8 +75,8 @@ export const realEstateImageToVideo = {
       config: {
         provider: 'luma',
         model: 'ray-2',
-        aspectRatio: '16:9',
-        resolution: '1080p',
+        aspectRatio: '9:16',
+        resolution: '720p',
         duration: '5s',
       },
     },

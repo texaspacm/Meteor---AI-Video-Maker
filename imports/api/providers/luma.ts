@@ -151,10 +151,16 @@ export async function imageToVideo(
 
   // Submit generation job
   const frames = (keyframes && keyframes.length ? keyframes : [imageUrl]).filter(Boolean);
+  console.log('[Luma] Building keyframes payload from frames:', frames);
+  console.log('[Luma] Number of frames:', frames.length);
+  
   const keyframesPayload: Record<string, any> = {};
   frames.slice(0, 4).forEach((url, idx) => {
+    console.log(`[Luma] Adding frame${idx}:`, url.substring(0, 100) + '...');
     keyframesPayload[`frame${idx}`] = { type: 'image', url };
   });
+
+  console.log('[Luma] Final keyframesPayload:', keyframesPayload);
 
   const jobResponse = await makeRequest('/generations', {
     method: 'POST',
@@ -177,8 +183,15 @@ export async function imageToVideo(
   // Poll for completion
   const completedJob = await pollJobStatus(jobId, 60, 2000, Promise.resolve(cfg));
 
+  console.log('[Luma] imageToVideo completed, assets:', {
+    video: completedJob.assets?.video,
+    progressVideo: completedJob.assets?.progress_video,
+    state: completedJob.state,
+  });
+
   return {
-    url: completedJob.video_url || completedJob.url || completedJob.output?.[0]?.url,
+    // Use final video if available, otherwise use progress video as fallback for URL field
+    url: completedJob.assets?.video || completedJob.assets?.progress_video || completedJob.video?.url || completedJob.video_url || completedJob.url || completedJob.output?.[0]?.url,
     thumbnailUrl: completedJob.thumbnail_url || completedJob.thumbnail,
     metadata: {
       model,
@@ -186,6 +199,10 @@ export async function imageToVideo(
       aspectRatio,
       resolution,
       jobId,
+      // Store both progress and final video URLs from Luma's assets
+      progressVideoUrl: completedJob.assets?.progress_video || completedJob.progress_video,
+      videoUrl: completedJob.assets?.video || completedJob.video?.url || completedJob.video_url,
+      state: completedJob.state,
       ...completedJob,
     },
   };
@@ -216,7 +233,7 @@ export async function imagePairToVideo(
       : `${cfg.defaultDurationSeconds}s`;
 
   // Submit generation job with keyframes
-  const jobResponse = await makeRequest('/generations/keyframes', {
+  const jobResponse = await makeRequest('/generations', {
     method: 'POST',
     body: JSON.stringify({
       prompt,
@@ -240,8 +257,15 @@ export async function imagePairToVideo(
   // Poll for completion
   const completedJob = await pollJobStatus(jobId, 60, 2000, Promise.resolve(cfg));
 
+  console.log('[Luma] imagePairToVideo completed, assets:', {
+    video: completedJob.assets?.video,
+    progressVideo: completedJob.assets?.progress_video,
+    state: completedJob.state,
+  });
+
   return {
-    url: completedJob.video_url || completedJob.url || completedJob.output?.[0]?.url,
+    // Use final video if available, otherwise use progress video as fallback for URL field
+    url: completedJob.assets?.video || completedJob.assets?.progress_video || completedJob.video?.url || completedJob.video_url || completedJob.url || completedJob.output?.[0]?.url,
     thumbnailUrl: completedJob.thumbnail_url || completedJob.thumbnail,
     metadata: {
       model,
@@ -249,6 +273,10 @@ export async function imagePairToVideo(
       aspectRatio,
       resolution,
       jobId,
+      // Store both progress and final video URLs from Luma's assets
+      progressVideoUrl: completedJob.assets?.progress_video || completedJob.progress_video,
+      videoUrl: completedJob.assets?.video || completedJob.video?.url || completedJob.video_url,
+      state: completedJob.state,
       ...completedJob,
     },
   };

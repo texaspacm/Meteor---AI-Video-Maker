@@ -16,6 +16,7 @@ export interface Run {
   currentNodeIndex?: number;
   totalNodes?: number;
   updatedAt?: Date;
+  deletedAt?: Date | null;
 }
 
 export const Runs = new Mongo.Collection<Run>('runs');

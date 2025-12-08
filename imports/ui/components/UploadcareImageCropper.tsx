@@ -72,6 +72,7 @@ export type MultiFrameOutput = {
 
 type MultiFrameUploadcareCropperProps = {
   aspectOptions?: RatioLabel[];
+  selectedAspect?: RatioLabel;
   frames?: 1 | 2 | 3;
   frameUrls?: { frame1Url?: string | null; frame2Url?: string | null; frame3Url?: string | null };
   cdnBase?: string;
@@ -216,6 +217,12 @@ function CropModal({ open, aspectRatio, sourceUrl, width, cdnBase, onClose, onAp
   const onApplyClick = () => {
     const croppedUrl = buildUploadcareCropUrl(sourceUrl, areaPx, natural, width, cdnBase);
     const thumbUrl = buildUploadcareCropUrl(sourceUrl, areaPx, natural, thumbnailWidth, cdnBase);
+    console.log('🎨 CropModal - Apply clicked');
+    console.log('  sourceUrl:', sourceUrl);
+    console.log('  areaPx:', areaPx);
+    console.log('  natural:', natural);
+    console.log('  → croppedUrl:', croppedUrl);
+    console.log('  → thumbUrl:', thumbUrl);
     onApply({ crop: areaPx, croppedUrl, thumbUrl });
   };
 
@@ -282,6 +289,7 @@ type FrameState = {
 
 export default function MultiFrameUploadcareCropper({
   aspectOptions = ["9:16","16:9"],
+  selectedAspect,
   frames = 2,
   frameUrls,
   cdnBase = "https://cdn.lineups.io/",
@@ -293,13 +301,43 @@ export default function MultiFrameUploadcareCropper({
   // --- Defensive coercions ---
   const safeOptions: RatioLabel[] = useMemo(() => {
     return Array.isArray(aspectOptions) && aspectOptions.length ? aspectOptions : ["9:16"];
-  }, [aspectOptions]);
+  }, [JSON.stringify(aspectOptions)]);
 
   const safeFrames = useMemo(() => (typeof frames === "number" ? clamp(frames, 1, 3) : 1) as 1 | 2 | 3, [frames]);
 
-  const [aspect, setAspect] = useState<RatioLabel>(safeOptions[0]);
-  const aspectRatio = useMemo(() => parseAspect(aspect), [aspect]);
-  const height = Math.min(Math.round(width / aspectRatio), maxPreviewHeight);
+  // Log when selectedAspect prop changes
+  useEffect(() => {
+    console.log('🎬 MultiFrameUploadcareCropper mounted/updated');
+    console.log('  selectedAspect prop:', selectedAspect);
+    console.log('  aspectOptions prop:', aspectOptions);
+  }, [selectedAspect, JSON.stringify(aspectOptions)]);
+
+  // Use selectedAspect prop if provided, otherwise fall back to first option
+  const aspect = useMemo(() => {
+    console.log('━━━ MultiFrameUploadcareCropper: aspect calculation ━━━');
+    console.log('  selectedAspect prop:', selectedAspect);
+    console.log('  safeOptions:', safeOptions);
+    console.log('  selectedAspect in safeOptions?', selectedAspect && safeOptions.includes(selectedAspect));
+    
+    let result;
+    if (selectedAspect && safeOptions.includes(selectedAspect)) {
+      result = selectedAspect;
+      console.log('  → Using selectedAspect:', result);
+    } else {
+      result = safeOptions[0];
+      console.log('  → Using safeOptions[0]:', result);
+    }
+    console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
+    return result;
+  }, [selectedAspect, safeOptions]);
+
+  const aspectRatio = useMemo(() => {
+    const ratio = parseAspect(aspect);
+    console.log('📐 aspectRatio calculated:', aspect, '→', ratio);
+    return ratio;
+  }, [aspect]);
+  
+  const height = useMemo(() => Math.min(Math.round(width / aspectRatio), maxPreviewHeight), [width, aspectRatio, maxPreviewHeight]);
 
   const initialSrcs: string[] = useMemo(() => {
     const arr = [frameUrls?.frame1Url || "", frameUrls?.frame2Url || "", frameUrls?.frame3Url || ""];
@@ -316,25 +354,39 @@ export default function MultiFrameUploadcareCropper({
     loading: Boolean(src),
   })));
 
+  // Only update previews when aspect ratio actually changes, not on every render
+  const prevAspectRatio = React.useRef(aspectRatio);
   useEffect(() => {
-    // Refresh previews on aspect/size changes for UC sources that aren't committed
-    setCards((prev) => (prev || []).map((c) => {
-      if (c.croppedUrl) return c;
-      if (c.src && getUploadcareBase(c.src, cdnBase)) {
-        return {
-          ...c,
-          previewUrl: `${getUploadcareBase(c.src, cdnBase)}-/autorotate/yes/-/scale_crop/${width}x${height}/center/`,
-          lqipUrl: buildUploadcareLqip(c.src, width, height, cdnBase),
-          loading: true,
-        };
-      }
-      return { ...c, previewUrl: "", lqipUrl: null, loading: false };
-    }));
+    if (prevAspectRatio.current !== aspectRatio) {
+      prevAspectRatio.current = aspectRatio;
+      // Refresh previews on aspect/size changes for UC sources that aren't committed
+      setCards((prev) => (prev || []).map((c) => {
+        if (c.croppedUrl) return c;
+        if (c.src && getUploadcareBase(c.src, cdnBase)) {
+          return {
+            ...c,
+            previewUrl: `${getUploadcareBase(c.src, cdnBase)}-/autorotate/yes/-/scale_crop/${width}x${height}/center/`,
+            lqipUrl: buildUploadcareLqip(c.src, width, height, cdnBase),
+            loading: true,
+          };
+        }
+        return { ...c, previewUrl: "", lqipUrl: null, loading: false };
+      }));
+    }
   }, [aspectRatio, width, height, cdnBase]);
 
   const [openIndex, setOpenIndex] = useState<number | null>(null);
 
   const emit = useCallback((next: FrameState[], currentAspect: RatioLabel) => {
+    console.log('📤 emit - Building output from cards:');
+    console.log('  safeFrames:', safeFrames);
+    console.log('  cards state:', next.map((c, i) => ({
+      frame: i + 1,
+      hasCroppedUrl: !!c.croppedUrl,
+      croppedUrl: c.croppedUrl,
+      hasThumbUrl: !!c.thumbUrl
+    })));
+    
     const buildOut = (idx: number) => ({
       cropped: next?.[idx]?.croppedUrl || null,
       thumb: next?.[idx]?.thumbUrl || null,
@@ -346,8 +398,19 @@ export default function MultiFrameUploadcareCropper({
     };
     if (safeFrames >= 2) { out.Frame2 = buildOut(1).cropped; out.Frame2_thumbnail = buildOut(1).thumb; }
     if (safeFrames >= 3) { out.Frame3 = buildOut(2).cropped; out.Frame3_thumbnail = buildOut(2).thumb; }
+    
+    console.log('📤 emit - Sending cropped output to parent:');
+    console.log('  aspect:', currentAspect);
+    console.log('  Frame1:', out.Frame1 ? out.Frame1.substring(0, 80) + '...' : null);
+    console.log('  Frame2:', out.Frame2 ? out.Frame2.substring(0, 80) + '...' : null);
+    console.log('  Frame3:', out.Frame3 ? out.Frame3.substring(0, 80) + '...' : null);
+    
     if (typeof onChange === "function") onChange(out);
   }, [safeFrames, onChange]);
+  
+  // Track previous values to avoid unnecessary emits
+  const prevCardsRef = React.useRef<string>('');
+  const prevAspectRef = React.useRef<RatioLabel>(aspect);
 
   const updateCardSrc = (i: number, src: string) => {
     setCards((prev) => {
@@ -368,36 +431,29 @@ export default function MultiFrameUploadcareCropper({
   };
 
   const onApplyFromModal = (i: number, payload: { crop: any; croppedUrl: string | null; thumbUrl: string | null }) => {
+    console.log(`📦 onApplyFromModal - Frame ${i + 1}`);
+    console.log('  payload:', payload);
     setCards((prev) => {
       const next = [...(prev || [])];
       next[i] = { ...next[i], crop: payload.crop || null, croppedUrl: payload.croppedUrl || null, thumbUrl: payload.thumbUrl || null, previewUrl: payload.croppedUrl || next[i].previewUrl, loading: true };
+      console.log(`  → Updated card ${i + 1}:`, { croppedUrl: next[i].croppedUrl, thumbUrl: next[i].thumbUrl });
       return next;
     });
     setOpenIndex(null);
   };
 
-  useEffect(() => { emit(cards || [], aspect); }, [cards, aspect, emit]);
+  useEffect(() => {
+    // Only emit if cards or aspect actually changed
+    const cardsKey = JSON.stringify((cards || []).map(c => ({ croppedUrl: c.croppedUrl, thumbUrl: c.thumbUrl })));
+    if (prevCardsRef.current !== cardsKey || prevAspectRef.current !== aspect) {
+      prevCardsRef.current = cardsKey;
+      prevAspectRef.current = aspect;
+      emit(cards || [], aspect);
+    }
+  }, [cards, aspect, emit]);
 
   return (
     <div className="mx-auto max-w-[1200px] space-y-6 p-6">
-      {/* Aspect selector */}
-      <div>
-        <div className="mb-2 text-sm font-semibold text-gray-900">Aspect Ratio</div>
-        <div className="mb-3 text-xs text-gray-500">Select the aspect ratio for your final product.</div>
-        <div className="flex flex-wrap items-center gap-2">
-          {(safeOptions || []).map((a) => (
-            <button
-              key={String(a)}
-              type="button"
-              onClick={() => setAspect(a)}
-              className={`h-9 rounded-xl border px-3 text-sm ${aspect === a ? 'bg-gray-900 text-white border-gray-900' : 'bg-white text-gray-800 border-gray-300 hover:bg-gray-50'}`}
-            >
-              {String(a)}
-            </button>
-          ))}
-        </div>
-      </div>
-
       {/* Frames grid */}
       <div className={`grid gap-6`} style={{ gridTemplateColumns: `repeat(${safeFrames}, minmax(0, 1fr))` }}>
         {(cards || []).slice(0, safeFrames).map((card, i) => {
@@ -405,16 +461,17 @@ export default function MultiFrameUploadcareCropper({
           return (
             <div key={i} className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm">
               <div className="mb-2 text-sm font-medium text-gray-900">{`Frame ${i + 1}`}</div>
-              <div className="mb-3 text-xs text-gray-500">Paste an Uploadcare UUID or full Uploadcare URL, then crop.</div>
-
-              {/* Preview */}
-              <div className="relative overflow-hidden rounded-xl border border-gray-200 bg-gray-50" style={{ width: `${width}px`, height: `${height}px` }}>
+              {/* Preview - fills width but constrained by max height to prevent overflow */}
+              <div 
+                className="relative overflow-hidden rounded-xl border border-gray-200 bg-gray-50 w-full max-h-[400px]" 
+                style={{ aspectRatio: aspect.replace(':', '/') }}
+              >
                 {card.previewUrl ? (
                   <>
                     <img
                       src={card.previewUrl}
                       alt={`frame-${i + 1}`}
-                      className="h-full w-full select-none object-cover"
+                      className="h-full w-full select-none object-contain"
                       onLoad={() => setCards((prev) => { const nxt = [...(prev || [])]; nxt[i] = { ...nxt[i], loading: false }; return nxt; })}
                       onError={() => setCards((prev) => { const nxt = [...(prev || [])]; nxt[i] = { ...nxt[i], loading: false }; return nxt; })}
                     />
@@ -425,7 +482,9 @@ export default function MultiFrameUploadcareCropper({
                     )}
                   </>
                 ) : (
-                  <div className="flex h-full w-full items-center justify-center text-sm text-gray-400">No image yet</div>
+                  <div className="absolute inset-0 flex items-center justify-center text-sm text-gray-400 bg-gray-50">
+                    No image yet
+                  </div>
                 )}
                 <button
                   type="button"

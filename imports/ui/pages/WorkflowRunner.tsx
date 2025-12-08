@@ -8,9 +8,56 @@ import MultiFrameUploadcareCropper, {
 import { realEstateImageToVideo } from '/imports/api/workflows/definitions/realEstateImageToVideo';
 import { imageToAngles } from '/imports/api/workflows/definitions/imageToAngles';
 import { closetStageAndAnimate } from '/imports/api/workflows/definitions/closetStageAndAnimate';
+import { smartRealEstateVideo } from '/imports/api/workflows/definitions/smartRealEstateVideo';
+import { geminiRealEstateVideo } from '/imports/api/workflows/definitions/geminiRealEstateVideo';
+import { fillTheCloset } from '/imports/api/workflows/definitions/fillTheCloset';
 import { Runs, Run } from '/imports/api/collections/Runs';
+import { Outputs, GenerationOutput } from '/imports/api/collections/Outputs';
+const Icon = {
+  Search: (props: any) => (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" {...props}>
+      <circle cx="11" cy="11" r="7" strokeWidth="2" />
+      <line x1="16.65" y1="16.65" x2="21" y2="21" strokeWidth="2" />
+    </svg>
+  ),
+  Image: (props: any) => (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" {...props}>
+      <rect x="3" y="3" width="18" height="18" rx="2" strokeWidth="2" />
+      <circle cx="8.5" cy="8.5" r="1.5" fill="currentColor" />
+      <path d="M21 15l-5-5-11 11" strokeWidth="2" />
+    </svg>
+  ),
+  Video: (props: any) => (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" {...props}>
+      <rect x="3" y="5" width="15" height="14" rx="2" strokeWidth="2" />
+      <path d="M21 7l-3 2v6l3 2V7z" strokeWidth="2" />
+    </svg>
+  ),
+  Hash: (props: any) => (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" {...props}>
+      <path d="M5 9h14M5 15h14M10 3L8 21M16 3l-2 18" strokeWidth="2" />
+    </svg>
+  ),
+  Sparkles: (props: any) => (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" {...props}>
+      <path d="M12 3l1.5 4.5L18 9l-4.5 1.5L12 15l-1.5-4.5L6 9l4.5-1.5L12 3z" strokeWidth="2" />
+      <path d="M5 18l.5 1.5L7 20l-1.5.5L5 22l-.5-1.5L3 20l1.5-.5L5 18zM19 14l.5 1.5L21 16l-1.5.5L19 18l-.5-1.5L17 16l1.5-.5L19 14z" strokeWidth="2" />
+    </svg>
+  ),
+  ArrowUp: (props: any) => (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" {...props}>
+      <path d="M12 19V5M5 12l7-7 7 7" strokeWidth="2" />
+    </svg>
+  ),
+  Layers: (props: any) => (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" {...props}>
+      <path d="M12 3l8 4.5-8 4.5-8-4.5L12 3z" strokeWidth="2" />
+      <path d="M4 12l8 4.5 8-4.5M4 16.5l8 4.5 8-4.5" strokeWidth="2" />
+    </svg>
+  ),
+};
 
-const workflows = [realEstateImageToVideo, imageToAngles, closetStageAndAnimate];
+const workflows = [realEstateImageToVideo, imageToAngles, closetStageAndAnimate, smartRealEstateVideo, geminiRealEstateVideo, fillTheCloset];
 const createRequestId = () =>
   `req_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
 
@@ -28,33 +75,72 @@ export const WorkflowRunner: React.FC = () => {
   const [lastResult, setLastResult] = useState<any>(null);
   const [lastRunId, setLastRunId] = useState<string | null>(null);
   const [cropperOpen, setCropperOpen] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [filtersOpen, setFiltersOpen] = useState(false);
 
   const workflow = useMemo(
     () => workflows.find(w => w.id === workflowId)!,
     [workflowId]
   );
 
+  React.useEffect(() => {
+    setFormValues({});
+    setPrimaryImages([]);
+    setImagePreview(null);
+    setError(null);
+  }, [workflowId]);
+
   const ui = workflow.meta?.ui;
   const primaryAspect = ui?.primaryMediaInput?.aspectRatio || '16:9';
   const aspect = parseAspect(primaryAspect);
-  const aspectOptions: RatioLabel[] = Array.from(
-    new Set<RatioLabel>([
+  
+  // Get aspect ratio field from workflow
+  const aspectField = ui?.fields?.find((f: any) => f.name === 'aspectRatio');
+  
+  // Calculate aspect options from field options or use defaults
+  const aspectOptions: RatioLabel[] = useMemo(() => {
+    const fieldOptions = (aspectField?.options as RatioLabel[]) || [];
+    const defaultOptions: RatioLabel[] = [
       (primaryAspect as RatioLabel) || '16:9',
       '9:16',
       '16:9',
       '1:1',
       '4:5',
-    ])
-  );
+      '21:9',
+    ];
+    // Create stable array reference by sorting
+    const uniqueOptions = Array.from(
+      new Set<RatioLabel>([...fieldOptions, ...defaultOptions].filter(Boolean) as RatioLabel[])
+    );
+    return uniqueOptions.sort();
+  }, [JSON.stringify(aspectField?.options), primaryAspect]);
 
-  const runsSubReady = useSubscribe('runs.byWorkflow', workflowId);
+  // Get current aspect ratio from form or use default
+  const currentAspectRatio = useMemo(() => {
+    const fromForm = formValues['aspectRatio'] as RatioLabel;
+    const fromDefault = aspectField?.default as RatioLabel;
+    const fromOptions = aspectOptions[0];
+    const result = fromForm || fromDefault || fromOptions || '16:9';
+    
+    console.log('━━━ WorkflowRunner: currentAspectRatio calculation ━━━');
+    console.log('  formValues.aspectRatio:', fromForm);
+    console.log('  aspectField?.default:', fromDefault);
+    console.log('  aspectOptions[0]:', fromOptions);
+    console.log('  → RESULT:', result);
+    console.log('  aspectOptions:', aspectOptions);
+    console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
+    
+    return result;
+  }, [formValues, aspectField, aspectOptions]);
+
+  const runsSubReady = useSubscribe('runs.all');
   const runs = useFind(
     () =>
       Runs.find(
-        { workflowId },
-        { sort: { createdAt: -1 }, limit: 5 }
+        {},
+        { sort: { createdAt: -1 }, limit: 20 }
       ) as Mongo.Cursor<Run>,
-    [workflowId]
+    []
   );
 
   const activeRun =
@@ -62,65 +148,136 @@ export const WorkflowRunner: React.FC = () => {
     runs.find(r => r.status === 'running') ||
     runs[0];
 
-  const onCropChange = (output: MultiFrameOutput) => {
+  const onCropChange = React.useCallback((output: MultiFrameOutput) => {
+    console.log('📥 onCropChange - Received cropped output:');
+    console.log('  Full output:', output);
+    console.log('  Frame1:', output.Frame1);
+    console.log('  Frame2:', output.Frame2);
+    console.log('  Frame3:', output.Frame3);
     const urls = [output.Frame1, output.Frame2, output.Frame3].filter(Boolean) as string[];
+    console.log('  → Extracted URLs array:', urls);
+    console.log('  → URLs count:', urls.length);
+    urls.forEach((url, idx) => {
+      console.log(`    [${idx}] ${url.substring(0, 80)}...`);
+    });
     setPrimaryImages(urls);
     setImagePreview(urls[0] || null);
-  };
+    console.log('  → Set primaryImages state with', urls.length, 'URL(s)');
+  }, []);
 
   const onChangeField = (name: string, value: string) => {
-    setFormValues(prev => ({ ...prev, [name]: value }));
+    console.log('🔄 onChangeField called:', { name, value });
+    if (name === 'aspectRatio') {
+      console.log('🎯 ASPECT RATIO CHANGED TO:', value);
+    }
+    setFormValues(prev => {
+      const next = { ...prev, [name]: value };
+      console.log('  → New formValues:', next);
+      return next;
+    });
   };
 
   const run = () => {
+    console.log('🚀 run - Starting workflow execution');
+    console.log('  Current primaryImages:', primaryImages);
+    console.log('  primaryImages.length:', primaryImages.length);
+    
     const primaryFields: string[] =
       (ui as any)?.primaryMediaInputs?.map((p: any) => p.field).filter(Boolean) ||
       (ui?.primaryMediaInput?.field ? [ui.primaryMediaInput.field] : []);
 
+    console.log('  Primary fields from workflow:', primaryFields);
+    console.log('  primaryFields.length:', primaryFields.length);
+
     const firstImage = primaryImages[0];
 
     if (!firstImage && !primaryFields.length) {
-      alert('Workflow is missing a primary media input.');
+      setError('Workflow is missing a primary media input.');
       return;
     }
 
     if (!firstImage) {
-      alert('Please upload and crop an image first.');
+      setError('Please upload and crop an image first.');
       return;
     }
+    
+    setError(null);
     setRunning(true);
 
     const input = { ...formValues };
     if (primaryFields.length === 0 && ui?.primaryMediaInput?.field) {
       primaryFields.push(ui.primaryMediaInput.field);
     }
+    
+    console.log('  Mapping primaryImages to input fields:');
     primaryFields.forEach((field, idx) => {
-      input[field] = primaryImages[idx] || primaryImages[0] || '';
+      // Only set the field if the corresponding image exists
+      // Don't fall back to primaryImages[0] for secondary fields
+      if (idx === 0) {
+        // First field always gets first image (or empty if missing)
+        input[field] = primaryImages[idx] || '';
+        console.log(`    [${idx}] ${field} = ${input[field] ? input[field].substring(0, 80) + '...' : '(empty)'}`);
+      } else {
+        // Secondary fields (Frame 2, 3, etc.) only set if that specific image exists
+        if (primaryImages[idx]) {
+          input[field] = primaryImages[idx];
+          console.log(`    [${idx}] ${field} = ${primaryImages[idx].substring(0, 80)}...`);
+        } else {
+          console.log(`    [${idx}] ${field} = (not set - no image at this index)`);
+          // Don't set the field at all if the image doesn't exist
+          // This prevents sending empty strings or duplicates to the API
+        }
+      }
     });
+
+    console.log('  Final workflow input:', input);
+    console.log('  input.imageUrl:', input.imageUrl);
+    console.log('  input.imageUrl2:', input.imageUrl2);
 
     const requestId = createRequestId();
 
     Meteor.call('workflows.run', workflow.id, input, requestId, (err, res) => {
       setRunning(false);
       if (err) {
-        alert(err.message);
+        console.error('❌ Workflow error:', err);
+        setError(err.message || 'An unexpected error occurred. Please try again.');
         return;
       }
+      console.log('✅ Workflow completed:', res);
+      setError(null);
       setLastResult(res);
       setLastRunId(res?.runId || null);
     });
   };
 
   return (
-    <div className="space-y-6 max-w-6xl mx-auto">
-      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
-        <div className="space-y-1">
-          <label className="text-xs uppercase tracking-wide text-slate-400">Workflow</label>
-          <div className="flex items-center gap-3">
+    <div className="relative flex min-h-screen bg-white text-slate-900">
+      <main className="mt-4 pb-[380px] px-4 w-full max-w-6xl mx-auto space-y-8">
+        <div className="space-y-3">
+          <button
+            onClick={() => setFiltersOpen(!filtersOpen)}
+            className="inline-flex items-center gap-2 text-sm text-slate-600 hover:text-slate-800 transition-colors"
+          >
+            <svg 
+              className={`w-4 h-4 transition-transform ${filtersOpen ? 'rotate-90' : ''}`}
+              fill="none" 
+              viewBox="0 0 24 24" 
+              stroke="currentColor"
+            >
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
+            </svg>
+            Search Filters
+          </button>
+          
+          {filtersOpen && (
+            <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between p-4 bg-white border border-slate-200 rounded-lg shadow-sm">
+          <SearchBar />
+          <div className="flex items-center gap-3 text-sm text-slate-700">
+            <label className="text-xs uppercase tracking-wide text-slate-500">Workflow</label>
             <select
               value={workflowId}
               onChange={e => setWorkflowId(e.target.value)}
-              className="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm min-w-[240px]"
+              className="bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm min-w-[220px] text-slate-900"
             >
               {workflows.map(w => (
                 <option key={w.id} value={w.id}>
@@ -128,146 +285,1102 @@ export const WorkflowRunner: React.FC = () => {
                 </option>
               ))}
             </select>
-            <p className="text-xs text-slate-400">{workflow.meta?.description}</p>
           </div>
-        </div>
-      </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4 space-y-4">
-          <div className="flex items-center justify-between">
-            <h2 className="font-medium text-sm text-slate-50">Photo</h2>
-            <button
-              type="button"
-              onClick={() => setCropperOpen(true)}
-              className="text-[11px] px-3 py-1 rounded-lg border border-slate-700 text-slate-200 hover:bg-slate-800 transition"
-            >
-              Open Cropper
-            </button>
-          </div>
-          <div className="grid grid-cols-2 gap-3">
-            {(primaryImages.length ? primaryImages : [null, null]).slice(0, 2).map((url, idx) => (
-              <div
-                key={idx}
-                className="rounded-xl border border-slate-800 bg-slate-950 flex items-center justify-center overflow-hidden text-xs text-slate-500"
-                style={{ aspectRatio: primaryAspect, minHeight: 180 }}
-              >
-                {url ? <img src={url} className="w-full h-full object-contain" /> : 'No image'}
-              </div>
-            ))}
-          </div>
-          {!primaryImages.length && (
-            <div className="text-xs text-slate-400">
-              Paste Uploadcare URLs/UUIDs in the cropper to generate frames.
             </div>
           )}
         </div>
 
-        <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4 space-y-4">
-          <h2 className="font-medium text-sm text-slate-50">Details</h2>
-          <div className="grid grid-cols-1 gap-3">
-            {ui.fields?.map((f: any) => (
-              <div key={f.name} className="space-y-1 text-sm">
-                <label className="block text-slate-200">{f.label}</label>
-                {f.type === 'select' ? (
-                  <select
-                    className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm"
-                    value={formValues[f.name] || f.default || ''}
-                    onChange={e => onChangeField(f.name, e.target.value)}
+        {error && (
+          <div className="rounded-xl border border-red-200 bg-red-50 p-4">
+            <div className="flex items-start gap-3">
+              <div className="flex-shrink-0">
+                <svg className="h-5 w-5 text-red-600" viewBox="0 0 20 20" fill="currentColor">
+                  <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.28 7.22a.75.75 0 00-1.06 1.06L8.94 10l-1.72 1.72a.75.75 0 101.06 1.06L10 11.06l1.72 1.72a.75.75 0 101.06-1.06L11.06 10l1.72-1.72a.75.75 0 00-1.06-1.06L10 8.94 8.28 7.22z" clipRule="evenodd" />
+                </svg>
+              </div>
+              <div className="flex-1">
+                <h3 className="text-sm font-semibold text-red-800">Error</h3>
+                <p className="mt-1 text-sm text-red-700">{error}</p>
+              </div>
+              <button
+                onClick={() => setError(null)}
+                className="flex-shrink-0 rounded-lg p-1 text-red-600 hover:bg-red-100"
+                aria-label="Dismiss error"
+              >
+                <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                </svg>
+              </button>
+            </div>
+          </div>
+        )}
+
+        <RecentRuns runs={runs} runsSubReady={runsSubReady} />
+
+        {lastResult && (
+          <pre className="text-xs bg-white border border-slate-200 rounded-lg p-3 overflow-x-auto text-slate-800">
+            {JSON.stringify(lastResult, null, 2)}
+          </pre>
+        )}
+      </main>
+
+      <ChatDock>
+        <GenerationComposer
+          ui={ui}
+          workflow={workflow}
+          workflows={workflows}
+          workflowId={workflowId}
+          onWorkflowChange={setWorkflowId}
+          formValues={formValues}
+          onChangeField={onChangeField}
+          primaryImages={primaryImages}
+          imagePreview={imagePreview}
+          openCropper={() => setCropperOpen(true)}
+          run={run}
+          running={running}
+          activeRun={activeRun}
+          aspectOptions={aspectOptions}
+        />
+      </ChatDock>
+
+      {cropperOpen && (() => {
+        console.log('🖼️ Cropper Modal Rendering');
+        console.log('  Passing aspectOptions:', aspectOptions);
+        console.log('  Passing selectedAspect:', currentAspectRatio);
+        return (
+          <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+            <div className="relative w-full max-w-6xl h-[90vh] bg-white rounded-2xl border border-gray-200 shadow-2xl flex flex-col">
+              <div className="flex items-center justify-between px-4 py-3 border-b border-gray-200 flex-shrink-0">
+                <div>
+                  <div className="text-sm font-semibold text-gray-900">Crop Frames</div>
+                  <div className="text-xs text-gray-500">Uploadcare cropper (supports multiple frames)</div>
+                </div>
+                <div className="flex gap-2">
+                  <button
+                    className="px-3 py-1.5 text-sm rounded-lg border border-gray-300 text-gray-700 hover:bg-gray-50"
+                    onClick={() => setCropperOpen(false)}
                   >
-                    {(f.options || []).map((opt: string) => (
-                      <option key={opt} value={opt}>
-                        {opt}
-                      </option>
-                    ))}
-                  </select>
-                ) : (
-                  <input
-                    className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm"
-                    type={f.type === 'number' ? 'number' : 'text'}
-                    value={formValues[f.name] ?? f.default ?? ''}
-                    onChange={e => onChangeField(f.name, e.target.value)}
+                    Done
+                  </button>
+                </div>
+              </div>
+              <div className="flex-1 p-4 overflow-hidden">
+                <div className="h-full w-full [&>div]:max-w-full [&>div]:mx-auto [&>div]:p-4 [&>div]:h-full [&>div]:overflow-hidden">
+                  <MultiFrameUploadcareCropper
+                    aspectOptions={aspectOptions}
+                    selectedAspect={currentAspectRatio}
+                    frames={(ui as any)?.primaryMediaInputs?.length || 1}
+                    width={620}
+                    maxPreviewHeight={640}
+                    onChange={onCropChange}
                   />
-                )}
-              </div>
-            ))}
-          </div>
-
-          <button
-            className="w-full mt-1 px-4 py-3 rounded-xl bg-sky-500 text-sm font-semibold disabled:opacity-50"
-            onClick={run}
-            disabled={running}
-          >
-            {running ? 'Running…' : 'Run Workflow'}
-          </button>
-
-          <div className="text-xs text-slate-300 bg-slate-950 border border-slate-800 rounded-lg p-3 space-y-1">
-            <div className="font-semibold">Progress</div>
-            {!runsSubReady && <div>Loading run history…</div>}
-            {runsSubReady && !activeRun && <div>No runs yet.</div>}
-            {runsSubReady && activeRun && (
-              <div className="space-y-1">
-                <div>Status: {activeRun.status}</div>
-                {activeRun.status === 'failed' && activeRun.errorMessage && (
-                  <div className="text-rose-400">Error: {activeRun.errorMessage}</div>
-                )}
-                {typeof activeRun.currentNodeIndex === 'number' &&
-                  typeof activeRun.totalNodes === 'number' && (
-                    <div>
-                      Step {Math.min(
-                        activeRun.currentNodeIndex + 1,
-                        activeRun.totalNodes
-                      )}{' '}
-                      / {activeRun.totalNodes}{' '}
-                      {activeRun.currentNodeId && `(${activeRun.currentNodeId})`}
-                    </div>
-                  )}
-                {activeRun.completedAt && (
-                  <div className="text-slate-400">
-                    Finished at {new Date(activeRun.completedAt).toLocaleTimeString()}
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {cropperOpen && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="relative w-full max-w-6xl max-h-[90vh] bg-slate-900 rounded-2xl border border-slate-800 shadow-2xl overflow-hidden">
-            <div className="flex items-center justify-between px-4 py-3 border-b border-slate-800">
-              <div>
-                <div className="text-sm font-semibold text-slate-50">Crop Frames</div>
-                <div className="text-xs text-slate-400">Uploadcare cropper (supports multiple frames)</div>
-              </div>
-              <div className="flex gap-2">
-                <button
-                  className="px-3 py-1.5 text-sm rounded-lg border border-slate-700 text-slate-200 hover:bg-slate-800"
-                  onClick={() => setCropperOpen(false)}
-                >
-                  Done
-                </button>
+                </div>
               </div>
             </div>
-            <div className="p-4 overflow-auto max-h-[calc(90vh-60px)]">
-              <MultiFrameUploadcareCropper
-                aspectOptions={aspectOptions}
-                frames={(ui as any)?.primaryMediaInputs?.length || 1}
-                width={520}
-                maxPreviewHeight={560}
-                onChange={onCropChange}
-              />
-            </div>
           </div>
-        </div>
-      )}
-
-      {lastResult && (
-        <pre className="mt-4 text-xs bg-slate-950 border border-slate-800 rounded-lg p-3 overflow-x-auto">
-          {JSON.stringify(lastResult, null, 2)}
-        </pre>
-      )}
+        );
+      })()}
     </div>
   );
 };
+
+// --- Additional UI pieces adapted from chat layout ---
+
+function SearchBar() {
+  return (
+    <div className="relative flex w-full max-w-xl">
+      <Icon.Search className="w-[18px] h-[18px] text-foreground/60 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+      <input
+        className="h-10 w-full rounded-xl border border-slate-200 bg-white pl-9 text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none focus-visible:ring-1 focus-visible:ring-slate-300 hover:border-slate-300"
+        placeholder="Search generations..."
+        aria-label="Search generations"
+      />
+    </div>
+  );
+}
+
+function RecentRuns({ runs, runsSubReady }: { runs: Run[]; runsSubReady: boolean }) {
+  const groupedRuns = useMemo(() => {
+    const grouped: Record<string, Run[]> = {};
+    runs.forEach(run => {
+      const date = new Date(run.createdAt).toLocaleDateString('en-US', {
+        month: 'short',
+        day: 'numeric',
+      });
+      if (!grouped[date]) {
+        grouped[date] = [];
+      }
+      grouped[date].push(run);
+    });
+    return grouped;
+  }, [runs]);
+
+  if (!runsSubReady) {
+    return (
+      <div className="space-y-3">
+        <p className="text-sm font-medium text-gray-600">Recent Runs</p>
+        <div className="text-sm text-gray-500">Loading…</div>
+      </div>
+    );
+  }
+
+  if (runs.length === 0) {
+    return (
+      <div className="space-y-3">
+        <p className="text-sm font-medium text-gray-600">Recent Runs</p>
+        <div className="text-sm text-gray-500">No runs yet.</div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      {Object.entries(groupedRuns).map(([date, dateRuns]) => (
+        <div key={date}>
+          <p className="text-md font-medium text-gray-600 mb-4.5">{date}</p>
+          <div className="space-y-4">
+            {dateRuns.map(run => (
+              <RunCard key={run._id || run.runId} run={run} />
+            ))}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function RunCard({ run }: { run: Run }) {
+  const outputsSubReady = useSubscribe('outputs.byRun', run.runId);
+  const outputs = useFind(
+    () =>
+      Outputs.find(
+        { runId: run.runId, deletedAt: { $exists: false } },
+        { sort: { createdAt: 1 } }
+      ) as Mongo.Cursor<GenerationOutput>,
+    [run.runId]
+  );
+
+  const videoOutputs = outputs.filter(o => o.kind === 'video');
+  const workflow = workflows.find(w => w.id === run.workflowId);
+  const [deleting, setDeleting] = React.useState(false);
+  const [showLogs, setShowLogs] = React.useState(false);
+
+  const handleDelete = () => {
+    if (confirm('Are you sure you want to delete this run?')) {
+      setDeleting(true);
+      Meteor.call('runs.delete', run.runId, (err: any) => {
+        setDeleting(false);
+        if (err) {
+          console.error('Failed to delete run:', err);
+        }
+      });
+    }
+  };
+
+  const handleRecreate = () => {
+    // TODO: Implement recreate functionality
+    console.log('Recreate run:', run.runId);
+  };
+
+  // Get workflow label (1-2 words)
+  const workflowLabel = workflow?.meta?.label || run.workflowId;
+  const shortLabel = workflowLabel.split(' ').slice(0, 2).join(' ');
+
+  // Get status display
+  const getStatusBadge = () => {
+    switch (run.status) {
+      case 'running':
+        return <span className="inline-flex items-center text-xs px-2 py-0.5 rounded font-medium bg-blue-100 text-blue-700">Running</span>;
+      case 'completed':
+        return <span className="inline-flex items-center text-xs px-2 py-0.5 rounded font-medium bg-green-100 text-green-700">Complete</span>;
+      case 'failed':
+        return <span className="inline-flex items-center text-xs px-2 py-0.5 rounded font-medium bg-red-100 text-red-700">Failed</span>;
+      default:
+        return <span className="inline-flex items-center text-xs px-2 py-0.5 rounded font-medium bg-gray-100 text-gray-700">{run.status}</span>;
+    }
+  };
+
+  // Get metadata from first output
+  const firstOutput = videoOutputs[0];
+  const metadata = firstOutput?.meta || {};
+
+  return (
+    <div className="mt-2.5 flex gap-3 items-start">
+      {/* Video outputs */}
+      <div className="flex-1 grid gap-1 lg:gap-2.5 grid-cols-2 xl:grid-cols-4">
+        {videoOutputs.length > 0 ? (
+          videoOutputs.map((output, idx) => (
+            <OutputThumbnail key={output._id || idx} output={output} />
+          ))
+        ) : (
+          <div className="w-full rounded-lg border border-gray-200 bg-gray-50 flex items-center justify-center text-xs text-gray-400" style={{ aspectRatio: '9/16', minHeight: 200 }}>
+            {outputsSubReady ? 'No outputs' : 'Loading...'}
+          </div>
+        )}
+      </div>
+
+      {/* Metadata & Actions - Fixed width right column */}
+      <div className="flex flex-col gap-2 w-48 flex-shrink-0">
+        {/* Category & Status */}
+        <div className="flex flex-col gap-1">
+          <p className="text-xs font-semibold text-gray-900">{shortLabel}</p>
+          {getStatusBadge()}
+          </div>
+
+        {/* Input frames preview */}
+        {run.input && (run.input.imageUrl || run.input.image1Url) && (
+          <div className="flex gap-1">
+            {run.input.imageUrl && (
+              <div className="w-8 h-8 rounded border border-gray-200 bg-gray-100 overflow-hidden">
+                <img src={run.input.imageUrl} alt="Input 1" className="w-full h-full object-cover" />
+              </div>
+            )}
+            {run.input.imageUrl2 && (
+              <div className="w-8 h-8 rounded border border-gray-200 bg-gray-100 overflow-hidden">
+                <img src={run.input.imageUrl2} alt="Input 2" className="w-full h-full object-cover" />
+              </div>
+            )}
+            {run.input.image1Url && (
+              <div className="w-8 h-8 rounded border border-gray-200 bg-gray-100 overflow-hidden">
+                <img src={run.input.image1Url} alt="Input 1" className="w-full h-full object-cover" />
+              </div>
+            )}
+            {run.input.image2Url && (
+              <div className="w-8 h-8 rounded border border-gray-200 bg-gray-100 overflow-hidden">
+                <img src={run.input.image2Url} alt="Input 2" className="w-full h-full object-cover" />
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Metadata icons */}
+        <div className="flex flex-col gap-1 text-xs text-gray-600">
+          {firstOutput && (
+            <>
+              <div className="flex items-center gap-1.5">
+                <Icon.Video className="h-3 w-3" />
+                <span>Video</span>
+              </div>
+              {metadata.aspectRatio && (
+                <div className="flex items-center gap-1.5">
+                  <div className="h-3 w-3 flex items-center justify-center">
+                    <div className="h-2 w-2 rounded-[1px] border border-current"></div>
+                  </div>
+                  <span>{metadata.aspectRatio}</span>
+                </div>
+              )}
+              {metadata.resolution && (
+                <div className="flex items-center gap-1.5">
+                  <Icon.Hash className="h-3 w-3" />
+                  <span>{metadata.resolution}</span>
+                </div>
+              )}
+              {metadata.duration && (
+                <div className="flex items-center gap-1.5">
+                  <svg className="h-3 w-3" viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                    <circle cx="12" cy="12" r="10" strokeWidth="2"/>
+                    <path d="M12 6v6l4 2" strokeWidth="2"/>
+                  </svg>
+                  <span>{metadata.duration}s</span>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+
+        {/* Actions */}
+        <div className="flex flex-col gap-1.5 mt-1">
+          <div className="flex gap-1">
+            <button
+              onClick={handleRecreate}
+              className="flex-1 inline-flex items-center justify-center text-xs px-2 py-1 rounded border border-gray-300 bg-white hover:bg-gray-50 text-gray-700 font-medium"
+            >
+              Recreate
+            </button>
+          <button
+            onClick={handleDelete}
+            disabled={deleting}
+              className="inline-flex items-center justify-center text-xs p-1 rounded border border-gray-300 bg-white hover:bg-red-50 hover:text-red-600 text-gray-600"
+            aria-label="Delete run"
+          >
+            {deleting ? (
+              <svg className="animate-spin h-3 w-3" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
+                <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+              </svg>
+            ) : (
+              <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-3 h-3">
+                <path d="M3 6h18"></path>
+                <path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"></path>
+                <path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"></path>
+              </svg>
+            )}
+          </button>
+        </div>
+          
+          <button
+            onClick={() => setShowLogs(!showLogs)}
+            className="text-xs text-blue-600 hover:text-blue-700 underline text-left"
+          >
+            {showLogs ? 'Hide logs' : 'Show logs'}
+          </button>
+        </div>
+
+        {/* Logs section */}
+        {showLogs && (
+          <div className="mt-2 p-2 bg-gray-900 rounded text-xs text-gray-300 font-mono max-h-40 overflow-y-auto">
+            <div className="space-y-0.5">
+              <div className="text-green-400">Run ID: {run.runId}</div>
+              <div>Status: {run.status}</div>
+              {run.currentNodeId && <div>Node: {run.currentNodeId}</div>}
+              {typeof run.currentNodeIndex === 'number' && (
+                <div>Progress: {run.currentNodeIndex + 1}/{run.totalNodes}</div>
+              )}
+              {run.errorMessage && (
+                <div className="text-red-400">Error: {run.errorMessage}</div>
+              )}
+              {run.completedAt && (
+                <div>Completed: {new Date(run.completedAt).toLocaleString()}</div>
+          )}
+        </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function OutputThumbnail({ output }: { output: GenerationOutput }) {
+  const [isHovered, setIsHovered] = React.useState(false);
+
+  // For Luma videos, check if we should show progress video or final video
+  const isLumaVideo = output.kind === 'video' && output.meta?.provider === 'luma';
+  const progressVideoUrl = output.meta?.progressVideoUrl;
+  const finalVideoUrl = output.meta?.videoUrl; // This is assets.video from Luma
+  const isCompleted = !!finalVideoUrl; // Complete when assets.video is not null
+  
+  // Use progress video while generating, switch to final video when ready
+  const videoUrl = isLumaVideo && progressVideoUrl && !isCompleted 
+    ? progressVideoUrl 
+    : (finalVideoUrl || output.url); // Prefer final video, fallback to output.url
+
+  console.log('📹 OutputThumbnail render:', {
+    isLumaVideo,
+    progressVideoUrl: progressVideoUrl ? progressVideoUrl.substring(0, 60) + '...' : null,
+    finalVideoUrl: finalVideoUrl ? finalVideoUrl.substring(0, 60) + '...' : null,
+    isCompleted,
+    usingVideoUrl: videoUrl.substring(0, 60) + '...',
+    state: output.meta?.state,
+  });
+
+  return (
+    <div className="w-auto max-w-full max-h-[375px]" style={{ aspectRatio: '9/16', opacity: 1 }}>
+      <div
+        className="flex relative group isolate h-full"
+        onMouseEnter={() => setIsHovered(true)}
+        onMouseLeave={() => setIsHovered(false)}
+      >
+        <button
+          className="transition-opacity duration-200 focus-ring !opacity-100 w-full h-full rounded-lg overflow-hidden bg-gray-100 relative"
+          type="button"
+        >
+          <div className="relative w-full h-full">
+            {output.thumbnailUrl && (
+              <img
+                src={output.thumbnailUrl}
+                alt="Preview"
+                className="absolute inset-0 w-full h-full object-cover select-none blur-xl"
+              />
+            )}
+            {output.kind === 'video' ? (
+              <video
+                key={videoUrl}
+                src={videoUrl}
+                className="relative select-none object-contain w-auto h-full max-w-full"
+                autoPlay
+                loop
+                playsInline
+                muted
+              />
+            ) : (
+              <img
+                src={output.url}
+                alt="Preview"
+                className="relative select-none object-contain w-auto h-full max-w-full"
+              />
+            )}
+            {/* Show generating indicator for Luma progress videos */}
+            {isLumaVideo && progressVideoUrl && !isCompleted && (
+              <div className="absolute top-2 left-2 px-2 py-1 bg-blue-500/90 text-white text-xs rounded-md font-medium">
+                Generating...
+              </div>
+            )}
+          </div>
+        </button>
+        <div
+          className={`pointer-events-none absolute inset-x-1.5 top-1.5 flex justify-between gap-1.5 md:opacity-0 transition-opacity duration-200 z-20 ${
+            isHovered ? 'opacity-100' : 'opacity-0'
+          }`}
+        >
+          <button
+            aria-label="Download"
+            className="relative inline-flex items-center justify-center whitespace-nowrap font-medium transition-colors duration-75 focus-ring rounded-md text-xs p-0 h-6 w-6 max-md:hidden shadow-sm pointer-events-auto backdrop-blur-md bg-white/90 hover:bg-gray-100/90"
+          >
+            <svg
+              xmlns="http://www.w3.org/2000/svg"
+              width="24"
+              height="24"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              className="w-3 h-3"
+            >
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+              <polyline points="7 10 12 15 17 10"></polyline>
+              <line x1="12" x2="12" y1="15" y2="3"></line>
+            </svg>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+type ComposerProps = {
+  ui: any;
+  workflow: any;
+  workflows: any[];
+  workflowId: string;
+  onWorkflowChange: (id: string) => void;
+  formValues: Record<string, string>;
+  onChangeField: (n: string, v: string) => void;
+  primaryImages: string[];
+  imagePreview: string | null;
+  openCropper: () => void;
+  run: () => void;
+  running: boolean;
+  activeRun?: Run;
+  aspectOptions: RatioLabel[];
+};
+
+function GenerationComposer({
+  ui,
+  workflow,
+  workflows,
+  workflowId,
+  onWorkflowChange,
+  formValues,
+  onChangeField,
+  primaryImages,
+  imagePreview,
+  openCropper,
+  run,
+  running,
+  activeRun,
+  aspectOptions,
+}: ComposerProps) {
+  const fields = ui?.fields || [];
+  const promptField = fields.find((f: any) => f.name === 'prompt');
+  const aspectField = fields.find((f: any) => f.name === 'aspectRatio');
+  const resolutionField = fields.find((f: any) => f.name === 'resolution');
+  const durationField = fields.find((f: any) => f.name === 'duration');
+
+  const promptValue =
+    (promptField && (formValues[promptField.name] ?? promptField.default ?? '')) || '';
+
+  const aspectValue =
+    (formValues['aspectRatio'] as RatioLabel) ||
+    (aspectField?.default as RatioLabel) ||
+    aspectOptions?.[0] ||
+    '16:9';
+
+  const aspectChoices = Array.from(
+    new Set<RatioLabel>(
+      (
+        (aspectField?.options as RatioLabel[]) ||
+        aspectOptions ||
+        []
+      ).filter(Boolean) as RatioLabel[]
+    )
+  );
+
+  const resolutionChoices = (resolutionField?.options as string[]) || [];
+  const resolutionValue =
+    (resolutionField && (formValues[resolutionField.name] ?? resolutionField.default ?? '')) || '';
+
+  const durationChoices =
+    (durationField?.options as (string | number)[]) || [2, 3, 4, 5, 6, 8, 10];
+  const durationValue =
+    (durationField && (formValues[durationField.name] ?? durationField.default ?? '')) || '';
+
+  const otherFields = fields.filter(
+    (f: any) => !['prompt', 'aspectRatio', 'duration', 'resolution', 'roomType', 'propertyType', 'styleHint'].includes(f.name)
+  );
+
+  const previews = primaryImages.length ? primaryImages : [null, null];
+  const workflowLabel = workflow.meta?.label || workflow.id;
+  
+  // Get number of frame inputs from workflow config
+  const frameInputs = (ui as any)?.primaryMediaInputs?.length || 1;
+
+  return (
+    <div className="space-y-1.5">
+      <div className="mx-auto overflow-visible rounded-2xl border border-gray-200 bg-white max-w-[544px]">
+        <div className="flex flex-col gap-2 p-3">
+          <div className="flex items-start gap-2">
+            {Array.from({ length: frameInputs }, (_, idx) => (
+              <ImageRefsCard 
+                key={idx}
+                aspect={aspectValue} 
+                onClick={openCropper}
+                label={frameInputs > 1 ? `Frame ${idx + 1}` : 'Frame cropper'}
+                hasImage={!!primaryImages[idx]}
+              />
+            ))}
+          </div>
+
+          {promptField && (
+            <PromptTextarea
+              value={promptValue}
+              onChange={v => onChangeField(promptField.name, v)}
+              placeholder="Describe your image..."
+            />
+          )}
+
+          {otherFields.length > 0 && (
+            <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
+              {otherFields.map((f: any) => (
+                <FieldControl
+                  key={f.name}
+                  field={f}
+                  value={formValues[f.name] ?? f.default ?? ''}
+                  onChange={v => onChangeField(f.name, v)}
+                />
+              ))}
+            </div>
+          )}
+
+          <ComposerFooter
+            aspect={aspectValue}
+            aspectOptions={aspectChoices}
+            onAspectChange={val => onChangeField('aspectRatio', val)}
+            duration={String(durationValue)}
+            durationOptions={durationChoices}
+            onDurationChange={val => durationField && onChangeField(durationField.name, val)}
+            resolution={String(resolutionValue)}
+            resolutionOptions={resolutionChoices}
+            onResolutionChange={val => resolutionField && onChangeField(resolutionField.name, val)}
+            workflows={workflows}
+            workflowId={workflowId}
+            onWorkflowChange={onWorkflowChange}
+            workflowLabel={workflowLabel}
+            onRun={run}
+            running={running}
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function FieldControl({
+  field,
+  value,
+  onChange,
+}: {
+  field: any;
+  value: string | number;
+  onChange: (v: string) => void;
+}) {
+  return (
+    <div className="space-y-0.5 text-xs">
+      <label className="block text-slate-700">{field.label}</label>
+      {field.type === 'select' ? (
+        <select
+          className="w-full rounded-lg border border-gray-200 bg-white px-2 py-1.5 text-xs text-slate-700"
+          value={value}
+          onChange={e => onChange(e.target.value)}
+        >
+          {(field.options || []).map((opt: string) => (
+            <option key={opt} value={opt}>
+              {opt}
+            </option>
+          ))}
+        </select>
+      ) : field.type === 'textarea' ? (
+        <textarea
+          className="w-full rounded-lg border border-gray-200 bg-white px-2 py-1.5 text-xs text-slate-700"
+          rows={2}
+          value={value}
+          onChange={e => onChange(e.target.value)}
+        />
+      ) : (
+        <input
+          className="w-full rounded-lg border border-gray-200 bg-white px-2 py-1.5 text-xs text-slate-700"
+          type={field.type === 'number' ? 'number' : 'text'}
+          value={value}
+          onChange={e => onChange(e.target.value)}
+        />
+      )}
+    </div>
+  );
+}
+
+function ImageRefsCard({ 
+  aspect = '16:9', 
+  onClick, 
+  label = 'Frame cropper',
+  hasImage = false
+}: { 
+  aspect?: string; 
+  onClick: () => void;
+  label?: string;
+  hasImage?: boolean;
+}) {
+  const [width, height] = String(aspect || '16:9')
+    .split(':')
+    .map(Number);
+  const ratio = height ? width / height : 1;
+
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      style={{ aspectRatio: `${width}/${height}`, height: 59, width: 59 * ratio }}
+      className={`group flex flex-none items-center justify-center gap-1.5 overflow-hidden rounded-xl border px-2 text-xs font-medium transition-colors ${
+        hasImage 
+          ? 'border-solid border-green-300 bg-green-50 text-green-700 hover:border-green-400 hover:bg-green-100' 
+          : 'border-dashed border-gray-200 bg-gray-50 text-slate-500 hover:border-gray-300 hover:bg-gray-100'
+      }`}
+    >
+      <Icon.Layers className={`h-4 w-4 ${hasImage ? 'text-green-500 group-hover:text-green-700' : 'text-gray-400 group-hover:text-gray-600'}`} />
+      <span className={`whitespace-nowrap ${hasImage ? 'text-green-700' : 'text-slate-600'}`}>{label}</span>
+    </button>
+  );
+}
+
+function PromptTextarea({
+  value,
+  onChange,
+  placeholder,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  placeholder?: string;
+}) {
+  return (
+    <div className="w-full">
+      <textarea
+        id="image-video-prompt-box"
+        placeholder={placeholder}
+        maxLength={2000}
+        rows={2}
+        className="w-full resize-none bg-transparent px-1 text-xs font-medium text-slate-700 outline-none placeholder:text-slate-400"
+        value={value}
+        onChange={e => onChange(e.target.value)}
+      />
+    </div>
+  );
+}
+
+type AspectOption = RatioLabel | `${number}:${number}`;
+
+function ComposerFooter({
+  aspect,
+  aspectOptions,
+  onAspectChange,
+  duration,
+  durationOptions,
+  onDurationChange,
+  resolution,
+  resolutionOptions,
+  onResolutionChange,
+  workflows,
+  workflowId,
+  onWorkflowChange,
+  workflowLabel,
+  onRun,
+  running,
+}: {
+  aspect: AspectOption;
+  aspectOptions: AspectOption[];
+  onAspectChange: (value: AspectOption) => void;
+  duration: string;
+  durationOptions: (string | number)[];
+  onDurationChange?: (value: string) => void;
+  resolution: string;
+  resolutionOptions: string[];
+  onResolutionChange?: (value: string) => void;
+  workflows: any[];
+  workflowId: string;
+  onWorkflowChange: (id: string) => void;
+  workflowLabel: string;
+  onRun: () => void;
+  running: boolean;
+}) {
+  return (
+    <div className="flex w-full items-center justify-between gap-2 pt-0.5">
+      <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-600">
+        <WorkflowInfoButton
+          workflows={workflows}
+          workflowId={workflowId}
+          onWorkflowChange={onWorkflowChange}
+          title={workflowLabel}
+        />
+        <AspectRatioSelect value={aspect} onChange={onAspectChange} options={aspectOptions} />
+        {onDurationChange && (
+          <DurationSelect
+            value={duration}
+            onChange={onDurationChange}
+            options={durationOptions.map(d => `${d}`)}
+          />
+        )}
+        {onResolutionChange && resolutionOptions?.length > 0 && (
+          <ResolutionSelect
+            value={resolution}
+            options={resolutionOptions}
+            onChange={onResolutionChange}
+          />
+        )}
+      </div>
+
+      <div className="flex items-center gap-1.5">
+        <div className="flex h-9 items-center gap-1.5 rounded-full bg-gray-100 pl-2.5 pr-0.5 text-slate-700">
+          <div className="flex items-center gap-1 text-xs font-medium">
+            <Icon.Sparkles className="ml-0.5 h-3 w-3" />
+            <span>321 left</span>
+          </div>
+          <button
+            type="button"
+            aria-label="Generate"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-slate-900 text-white shadow-sm transition-colors hover:bg-slate-800 disabled:opacity-50"
+            onClick={onRun}
+            disabled={running}
+          >
+            <Icon.ArrowUp className="h-3 w-3" />
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ResolutionSelect({
+  value,
+  options,
+  onChange,
+}: {
+  value: string;
+  options: string[];
+  onChange: (value: string) => void;
+}) {
+  return (
+    <div className="relative">
+      <select
+        className="inline-flex h-8 items-center gap-0.5 rounded-lg border border-gray-200 bg-white px-2.5 text-xs font-medium text-slate-700 transition-colors hover:border-gray-300"
+        value={value}
+        onChange={e => onChange(e.target.value)}
+      >
+        {options.map(opt => (
+          <option key={opt} value={opt}>
+            {opt}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
+function ComposerNotice() {
+  return (
+    <div className="flex items-center justify-center bg-slate-950 px-3 py-2 text-center text-[11px] font-medium text-slate-400 md:bg-transparent">
+      <p>
+        Generations won&apos;t be shared to Explore for other users to download.{' '}
+        <button
+          type="button"
+          className="inline-flex items-center rounded-[10px] px-1 text-[11px] font-semibold text-slate-50 underline-offset-2 hover:underline"
+        >
+          Enable
+        </button>
+      </p>
+    </div>
+  );
+}
+
+function ProgressBox({ activeRun }: { activeRun?: Run }) {
+  if (!activeRun) return null;
+  return (
+    <div className="space-y-1 rounded-lg border border-slate-200 bg-white p-3 text-xs text-slate-700">
+      <div className="font-semibold">Progress</div>
+      <div>Status: {activeRun.status}</div>
+      {activeRun.status === 'failed' && activeRun.errorMessage && (
+        <div className="text-rose-400">Error: {activeRun.errorMessage}</div>
+      )}
+      {typeof activeRun.currentNodeIndex === 'number' &&
+        typeof activeRun.totalNodes === 'number' && (
+          <div>
+            Step {Math.min(activeRun.currentNodeIndex + 1, activeRun.totalNodes)} / {activeRun.totalNodes}{' '}
+            {activeRun.currentNodeId && `(${activeRun.currentNodeId})`}
+          </div>
+        )}
+      {activeRun.completedAt && (
+        <div className="text-slate-400">
+          Finished at {new Date(activeRun.completedAt).toLocaleTimeString()}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ChatDock({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="pointer-events-none fixed left-0 right-0 bottom-0 z-50 flex justify-center px-3 pb-5">
+      <div className="pointer-events-auto w-full max-w-[980px]">{children}</div>
+    </div>
+  );
+}
+
+function SelectChip({ icon, label }: { icon?: React.ReactNode; label: string }) {
+  return (
+    <button
+      type="button"
+      className="inline-flex h-10 items-center gap-2 rounded-[12px] bg-white px-3 text-sm font-medium text-slate-700 transition-colors hover:bg-gray-100 border border-gray-200 shadow-sm"
+    >
+      {icon}
+      <span>{label}</span>
+    </button>
+  );
+}
+
+function usePopoverAnimation() {
+  const [open, setOpen] = React.useState(false);
+  const [visible, setVisible] = React.useState(false);
+
+  React.useEffect(() => {
+    if (open) {
+      setVisible(true);
+      return;
+    }
+
+    if (visible) {
+      const timeout = setTimeout(() => {
+        setVisible(false);
+      }, 150);
+
+      return () => clearTimeout(timeout);
+    }
+  }, [open, visible]);
+
+  return { open, setOpen, visible };
+}
+
+function AspectRatioSelect({
+  value,
+  onChange,
+  options,
+}: {
+  value: AspectOption;
+  onChange: (value: AspectOption) => void;
+  options: AspectOption[];
+}) {
+  const { open, setOpen, visible } = usePopoverAnimation();
+  const ref = React.useRef<HTMLDivElement>(null);
+
+  React.useEffect(() => {
+    function handleClick(e: MouseEvent) {
+      if (ref.current && !ref.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    }
+    document.addEventListener('mousedown', handleClick);
+    return () => document.removeEventListener('mousedown', handleClick);
+  }, [setOpen]);
+
+  const list = options?.length ? options : ['21:9', '16:9', '9:16', '1:1', '4:5'];
+
+  const handleSelect = (option: AspectOption) => {
+    onChange(option);
+    setOpen(false);
+  };
+
+  return (
+    <div className="relative" ref={ref}>
+      <button
+        type="button"
+        className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-white px-2.5 text-xs font-medium text-slate-700 transition-colors hover:bg-gray-100 border border-gray-200 shadow-sm"
+        onClick={() => setOpen(prev => !prev)}
+      >
+        <AspectBadgeVisual />
+        <span>{value}</span>
+      </button>
+
+      {visible && (
+        <div
+          className={`absolute left-0 bottom-full mb-1 z-[9999] w-36 overflow-hidden rounded-xl border border-gray-200 bg-white text-sm shadow-lg transition duration-150 ${
+            open ? 'translate-y-0 scale-100 opacity-100' : 'translate-y-1 scale-95 opacity-0'
+          }`}
+        >
+          {list.map(option => (
+            <button
+              key={option}
+              type="button"
+              className={`flex w-full items-center justify-between px-3 py-1.5 text-left transition-colors hover:bg-gray-50 ${
+                option === value ? 'bg-gray-50 font-semibold' : ''
+              }`}
+              onClick={() => handleSelect(option)}
+            >
+              <span>{option}</span>
+              {option === value && <span className="text-[11px] text-slate-400">Current</span>}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function DurationSelect({
+  value,
+  onChange,
+  options,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  options: string[];
+}) {
+  const { open, setOpen, visible } = usePopoverAnimation();
+  const ref = React.useRef<HTMLDivElement>(null);
+
+  React.useEffect(() => {
+    function handleClick(e: MouseEvent) {
+      if (ref.current && !ref.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    }
+    document.addEventListener('mousedown', handleClick);
+    return () => document.removeEventListener('mousedown', handleClick);
+  }, [setOpen]);
+
+  const normalized = options.length ? options : ['1', '2', '3', '4', '5', '6', '8', '10'];
+
+  const handleSelect = (option: string) => {
+    onChange(option.replace('s', ''));
+    setOpen(false);
+  };
+
+  return (
+    <div className="relative" ref={ref}>
+      <button
+        type="button"
+        className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-white px-2.5 text-xs font-medium text-slate-700 transition-colors hover:bg-gray-100 border border-gray-200 shadow-sm"
+        onClick={() => setOpen(prev => !prev)}
+      >
+        <Icon.Video className="h-4 w-4 text-slate-500" />
+        <span>{value ? `${value}s` : 'Duration'}</span>
+      </button>
+
+      {visible && (
+        <div
+          className={`absolute left-0 bottom-full mb-1 z-[9999] w-36 overflow-hidden rounded-xl border border-gray-200 bg-white text-sm shadow-lg transition duration-150 ${
+            open ? 'translate-y-0 scale-100 opacity-100' : 'translate-y-1 scale-95 opacity-0'
+          }`}
+        >
+          {normalized.map(option => (
+            <button
+              key={option}
+              type="button"
+              className={`flex w-full items-center justify-between px-3 py-1.5 hover:bg-gray-50 ${
+                option === value ? 'bg-gray-50 font-semibold' : ''
+              }`}
+              onClick={() => handleSelect(option)}
+            >
+              <span>{option}s</span>
+              {option === value && <span className="text-[11px] text-slate-400">Current</span>}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function AspectBadgeVisual() {
+  return (
+    <div className="-ml-1 flex h-4 w-4 items-center justify-center text-slate-500">
+      <div className="h-[65%] w-auto min-h-[10%] min-w-[10%] rounded-[1px] outline outline-[1.5px] outline-current" />
+    </div>
+  );
+}
+
+function WorkflowInfoButton({
+  workflows,
+  workflowId,
+  onWorkflowChange,
+  title,
+}: {
+  workflows: any[];
+  workflowId: string;
+  onWorkflowChange: (id: string) => void;
+  title: string;
+}) {
+  const { open, setOpen, visible } = usePopoverAnimation();
+  const ref = React.useRef<HTMLDivElement>(null);
+
+  React.useEffect(() => {
+    function handleClick(e: MouseEvent) {
+      if (ref.current && !ref.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    }
+    document.addEventListener('mousedown', handleClick);
+    return () => document.removeEventListener('mousedown', handleClick);
+  }, [setOpen]);
+
+  const handleSelect = (id: string) => {
+    onWorkflowChange(id);
+    setOpen(false);
+  };
+
+  return (
+    <div className="relative" ref={ref}>
+      <button
+        type="button"
+        className="inline-flex h-8 w-40 items-center gap-1.5 rounded-lg bg-white px-2.5 text-xs font-medium text-slate-700 transition-colors hover:bg-gray-100 border border-gray-200 shadow-sm"
+        onClick={() => setOpen(prev => !prev)}
+      >
+        <Icon.Image className="h-4 w-4 flex-shrink-0 text-slate-500" />
+        <span className="truncate">{title}</span>
+      </button>
+
+      {visible && (
+        <div
+          className={`absolute left-0 bottom-full mb-2 z-[9999] w-64 rounded-xl border border-gray-200 bg-white shadow-xl transition duration-150 overflow-hidden ${
+            open ? 'translate-y-0 scale-100 opacity-100' : 'translate-y-1 scale-95 opacity-0'
+          }`}
+        >
+          <div className="max-h-64 overflow-y-auto">
+            {workflows.map((w) => (
+              <button
+                key={w.id}
+                type="button"
+                className={`flex w-full items-center gap-2 px-3 py-2 text-left text-sm transition-colors hover:bg-gray-50 ${
+                  w.id === workflowId ? 'bg-gray-50 font-semibold' : ''
+                }`}
+                onClick={() => handleSelect(w.id)}
+              >
+                <Icon.Image className="h-4 w-4 text-slate-400" />
+                <span className="flex-1">{w.meta?.label || w.id}</span>
+                {w.id === workflowId && (
+                  <span className="text-[10px] text-gray-500">Current</span>
+                )}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

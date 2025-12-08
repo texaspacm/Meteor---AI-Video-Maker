@@ -7,7 +7,18 @@ import { isAdmin } from './security';
 Meteor.publish('runs.byWorkflow', function (workflowId: string) {
   return Runs.find({
     workflowId,
+    deletedAt: { $exists: false },
     $or: [{ userId: this.userId }, { userId: { $exists: false } }],
+  });
+});
+
+Meteor.publish('runs.all', function () {
+  return Runs.find({
+    deletedAt: { $exists: false },
+    $or: [{ userId: this.userId }, { userId: { $exists: false } }],
+  }, {
+    sort: { createdAt: -1 },
+    limit: 50,
   });
 });
 

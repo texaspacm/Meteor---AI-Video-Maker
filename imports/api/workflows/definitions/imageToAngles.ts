@@ -17,6 +17,12 @@ export const imageToAngles = {
         { field: 'imageUrl2', label: 'Frame 2 (optional)' },
       ],
       fields: [
+        {
+          name: 'prompt',
+          label: 'Prompt',
+          type: 'textarea',
+          default: 'Reimagine this {{roomType}} photo from a slightly different perspective.',
+        },
         { name: 'roomType', label: 'Room Type', type: 'text' },
       ],
     },
@@ -26,6 +32,7 @@ export const imageToAngles = {
       id: 'angle1-prompt',
       type: 'prompt-builder',
       inputs: {
+        prompt: '$input.prompt',
         roomType: '$input.roomType',
       },
       config: {

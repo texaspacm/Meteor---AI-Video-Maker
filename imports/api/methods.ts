@@ -1,6 +1,7 @@
 import { Meteor } from 'meteor/meteor';
 import { runWorkflow } from './workflows/engine';
 import { Outputs } from './collections/Outputs';
+import { Runs } from './collections/Runs';
 import { isDuplicateRequest } from './workflows/runGuards';
 
 Meteor.methods({
@@ -39,6 +40,14 @@ Meteor.methods({
     const userId = this.userId || undefined;
     await Outputs.updateAsync(
       { _id: outputId, ...(userId && { userId }) },
+      { $set: { deletedAt: new Date() } }
+    );
+  },
+
+  async 'runs.delete'(runId: string) {
+    const userId = this.userId || undefined;
+    await Runs.updateAsync(
+      { runId, ...(userId && { userId }) },
       { $set: { deletedAt: new Date() } }
     );
   },

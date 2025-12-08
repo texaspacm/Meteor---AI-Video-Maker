@@ -36,10 +36,17 @@ export async function runWorkflow(
   initialInput: any,
   context: RunContext
 ) {
+  console.log('🚀 [Workflow Engine] Starting workflow execution');
+  console.log('  workflowId:', workflowId);
+  console.log('  runId:', context.runId);
+  console.log('  initialInput:', initialInput);
+  
   const workflow = workflowsById[workflowId];
   if (!workflow) throw new Meteor.Error('not-found', 'Unknown workflow');
 
   const totalNodes = workflow.nodes?.length || 0;
+  console.log('  totalNodes:', totalNodes);
+  
   const runDocId = await Runs.insertAsync({
     workflowId,
     runId: context.runId,
@@ -56,6 +63,8 @@ export async function runWorkflow(
   try {
     for (const [idx, node] of workflow.nodes.entries()) {
       currentNodeId = node.id;
+      console.log(`\n⚙️  [Node ${idx + 1}/${totalNodes}] Executing: ${node.id} (type: ${node.type})`);
+      console.log('  node config:', node.config);
 
       await Runs.updateAsync(runDocId, {
         $set: {
@@ -71,11 +80,14 @@ export async function runWorkflow(
       if (!runner) throw new Meteor.Error('not-implemented', `No runner for ${node.type}`);
 
       const inputs = resolveInputs(node, results, initialInput);
+      console.log('  resolved inputs:', inputs);
 
+      console.log('  → calling node runner...');
       const output = await runner(node, inputs, {
         ...context,
         recordUsage,
         recordOutput: async (kind: 'image' | 'video', url: string, meta?: any) => {
+          console.log(`  📝 Recording output: ${kind} - ${url}`);
           await Outputs.insertAsync({
             runId: context.runId,
             workflowId,
@@ -89,6 +101,7 @@ export async function runWorkflow(
         },
       });
 
+      console.log(`  ✅ Node ${node.id} completed. Output:`, output);
       results[node.id] = output;
     }
 
@@ -101,8 +114,15 @@ export async function runWorkflow(
       },
     });
 
+    console.log('\n🎉 [Workflow Engine] Workflow completed successfully!');
+    console.log('  Final results:', results);
     return { runId: context.runId, results };
   } catch (e: any) {
+    console.error('\n❌ [Workflow Engine] Workflow failed!');
+    console.error('  Error at node:', currentNodeId);
+    console.error('  Error message:', e?.message ?? String(e));
+    console.error('  Full error:', e);
+    
     await Runs.updateAsync(runDocId, {
       $set: {
         status: 'failed',

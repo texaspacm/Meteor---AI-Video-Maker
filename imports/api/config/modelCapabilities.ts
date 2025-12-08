@@ -6,15 +6,31 @@ export interface AspectRatioOption {
 }
 
 export interface ModelCapabilities {
-  provider: 'runway' | 'luma';
+  provider: 'runway' | 'luma' | 'openai' | 'gemini';
   model: string;
-  kind: 'image' | 'video';
-  defaultAspectRatio: string;
-  aspectRatios: AspectRatioOption[];
-  resolutions: string[];
+  kind: 'image' | 'video' | 'text';
+  defaultAspectRatio?: string;
+  aspectRatios?: AspectRatioOption[];
+  resolutions?: string[];
+  maxTokens?: number;
+  temperature?: number;
 }
 
 export const MODEL_CAPABILITIES: ModelCapabilities[] = [
+  {
+    provider: 'gemini',
+    model: 'gemini-2.5-flash-lite',
+    kind: 'text',
+    maxTokens: 1048576, // 1,048,576 input tokens per spec
+    temperature: 0.7,
+  },
+  {
+    provider: 'gemini',
+    model: 'gemini-2.5-flash-image',
+    kind: 'image',
+    maxTokens: 1048576,
+    temperature: 0.7,
+  },
   {
     provider: 'runway',
     model: 'gen4_image',
@@ -42,8 +58,43 @@ export const MODEL_CAPABILITIES: ModelCapabilities[] = [
     ],
     resolutions: ['720p', '1080p'],
   },
+  {
+    provider: 'openai',
+    model: 'gpt-4o',
+    kind: 'text',
+    maxTokens: 4096,
+    temperature: 0.7,
+  },
+  {
+    provider: 'openai',
+    model: 'gpt-4o-mini',
+    kind: 'text',
+    maxTokens: 16384,
+    temperature: 0.7,
+  },
+  {
+    provider: 'gemini',
+    model: 'gemini-2.0-flash-exp',
+    kind: 'text',
+    maxTokens: 8192,
+    temperature: 0.7,
+  },
+  {
+    provider: 'gemini',
+    model: 'gemini-1.5-pro-latest',
+    kind: 'text',
+    maxTokens: 8192,
+    temperature: 0.7,
+  },
+  {
+    provider: 'gemini',
+    model: 'gemini-1.5-flash-latest',
+    kind: 'text',
+    maxTokens: 8192,
+    temperature: 0.7,
+  },
 ];
 
-export function getModelCapabilities(provider: 'runway' | 'luma', model: string) {
+export function getModelCapabilities(provider: 'runway' | 'luma' | 'openai' | 'gemini', model: string) {
   return MODEL_CAPABILITIES.find(m => m.provider === provider && m.model === model);
 }

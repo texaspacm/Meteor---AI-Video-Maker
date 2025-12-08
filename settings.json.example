@@ -4,6 +4,12 @@
   },
   "luma": {
     "apiKey": "your-luma-api-key-here"
+  },
+  "openai": {
+    "apiKey": "your-openai-api-key-here"
+  },
+  "gemini": {
+    "apiKey": "your-gemini-api-key-here"
   }
 }
 

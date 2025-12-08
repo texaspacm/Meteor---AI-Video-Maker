@@ -5,10 +5,12 @@ export interface UsageRecord {
   runId: string;
   nodeId: string;
   workflowId: string;
-  provider: 'runway' | 'luma';
+  provider: 'runway' | 'luma' | 'openai' | 'gemini';
   model?: string;
   endpoint: string;
-  inputChars: number;
+  inputChars?: number;
+  inputTokens?: number;
+  outputTokens?: number;
   outputDurationSeconds?: number;
   outputResolution?: string;
   estimatedTokens?: number;
