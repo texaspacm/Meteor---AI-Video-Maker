@@ -231,12 +231,12 @@ function CropModal({ open, aspectRatio, sourceUrl, width, cdnBase, onClose, onAp
   return (
     <div className="fixed inset-0 z-50">
       <div className="absolute inset-0 bg-black/60" onClick={onClose} />
-      <div className="absolute left-1/2 top-1/2 w-[min(92vw,960px)] -translate-x-1/2 -translate-y-1/2 rounded-2xl bg-white shadow-2xl">
+      <div className="absolute left-1/2 top-1/2 w-[min(92vw,960px)] max-h-[90vh] -translate-x-1/2 -translate-y-1/2 rounded-2xl bg-white shadow-2xl overflow-hidden">
         <div className="flex items-center justify-between border-b border-gray-200 px-4 py-3">
           <div className="text-sm font-medium text-gray-900">Crop to supported aspect ratio</div>
           <button className="rounded-lg p-1 text-gray-500 hover:bg-gray-100" onClick={onClose} aria-label="Close">✕</button>
         </div>
-        <div className="relative h-[70vh] min-h-[520px] w-full overflow-hidden bg-gray-900">
+        <div className="relative h-[60vh] max-h-[70vh] w-full overflow-hidden bg-gray-900">
           {cropperImage ? (
             <Cropper
               image={cropperImage}
@@ -459,12 +459,12 @@ export default function MultiFrameUploadcareCropper({
         {(cards || []).slice(0, safeFrames).map((card, i) => {
           const validUc = Boolean(getUploadcareBase(card.src, cdnBase));
           return (
-            <div key={i} className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm">
+            <div key={i} className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm flex flex-col h-full min-h-0">
               <div className="mb-2 text-sm font-medium text-gray-900">{`Frame ${i + 1}`}</div>
-              {/* Preview - fills width but constrained by max height to prevent overflow */}
+              {/* Preview - fills available vertical space while keeping aspect */}
               <div 
-                className="relative overflow-hidden rounded-xl border border-gray-200 bg-gray-50 w-full max-h-[400px]" 
-                style={{ aspectRatio: aspect.replace(':', '/') }}
+                className="relative overflow-hidden rounded-xl border border-gray-200 bg-gray-50 w-auto flex-1 min-h-0 max-h-[70vh]" 
+                style={{ aspectRatio: aspect.replace(':', '/'), height: 'auto' }}
               >
                 {card.previewUrl ? (
                   <>

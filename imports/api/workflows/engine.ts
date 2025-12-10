@@ -9,6 +9,7 @@ interface RunContext {
   runId: string;
   userId?: string;
   workflowId: string;
+  parentRunId?: string | null;
 }
 
 function resolveInputs(node: any, results: Record<string, any>, initial: any) {
@@ -50,6 +51,8 @@ export async function runWorkflow(
   const runDocId = await Runs.insertAsync({
     workflowId,
     runId: context.runId,
+    parentRunId: context.parentRunId || null,
+    input: initialInput,
     userId: context.userId,
     status: 'running',
     createdAt: new Date(),

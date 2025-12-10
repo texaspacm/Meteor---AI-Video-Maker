@@ -26,6 +26,17 @@ Meteor.publish('outputs.byRun', function (runId: string) {
   return Outputs.find({ runId, deletedAt: { $exists: false } });
 });
 
+Meteor.publish('outputs.byRuns', function (runIds: string[]) {
+  if (!Array.isArray(runIds) || runIds.length === 0) {
+    this.ready();
+    return;
+  }
+  return Outputs.find({
+    runId: { $in: runIds },
+    deletedAt: { $exists: false },
+  });
+});
+
 Meteor.publish('outputs.favorites', function () {
   return Outputs.find({
     userId: this.userId,

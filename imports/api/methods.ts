@@ -5,14 +5,14 @@ import { Runs } from './collections/Runs';
 import { isDuplicateRequest } from './workflows/runGuards';
 
 Meteor.methods({
-  async 'workflows.run'(workflowId: string, input: any, requestId?: string) {
+  async 'workflows.run'(workflowId: string, input: any, requestId?: string, parentRunId?: string | null) {
     if (isDuplicateRequest(requestId)) {
       throw new Meteor.Error('duplicate-run', 'This run request was already received.');
     }
 
     const userId = this.userId || undefined;
     const runId = `run_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-    return await runWorkflow(workflowId, input, { runId, userId, workflowId });
+    return await runWorkflow(workflowId, input, { runId, userId, workflowId, parentRunId: parentRunId || null });
   },
 
   'workflows.estimate'(workflowId: string, input: any) {

@@ -61,6 +61,127 @@ const workflows = [realEstateImageToVideo, imageToAngles, closetStageAndAnimate,
 const createRequestId = () =>
   `req_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
 
+// --- BlurHash decoder (adapted from woltapp/blurhash TypeScript impl) ---
+function decodeBlurHash(blurHash: string, width: number, height: number, punch = 1): Uint8ClampedArray | null {
+  if (!blurHash || blurHash.length < 6) return null;
+
+  const decode83 = (str: string) => {
+    const chars = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz#$%*+,-.:;=?@[]^_{|}~';
+    let value = 0;
+    for (let i = 0; i < str.length; i++) value = value * 83 + chars.indexOf(str[i]);
+    return value;
+  };
+
+  const sRGBToLinear = (value: number) => {
+    const v = value / 255;
+    return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+  };
+  const linearTosRGB = (value: number) => {
+    const v = Math.max(0, Math.min(1, value));
+    return v <= 0.0031308 ? Math.round(v * 12.92 * 255 + 0.5) : Math.round((1.055 * Math.pow(v, 1 / 2.4) - 0.055) * 255 + 0.5);
+  };
+
+  const decodeDC = (value: number) => {
+    const r = value >> 16;
+    const g = (value >> 8) & 255;
+    const b = value & 255;
+    return [sRGBToLinear(r), sRGBToLinear(g), sRGBToLinear(b)];
+  };
+  const decodeAC = (value: number, maximumValue: number) => {
+    const quantize = (v: number) => {
+      const v2 = v / 9;
+      return Math.sign(v2) * Math.pow(Math.abs(v2), 1.5);
+    };
+    const r = quantize(Math.floor(value / (19 * 19)));
+    const g = quantize(Math.floor(value / 19) % 19);
+    const b = quantize(value % 19);
+    return [r * maximumValue, g * maximumValue, b * maximumValue];
+  };
+
+  const sizeFlag = decode83(blurHash[0]);
+  const numY = Math.floor(sizeFlag / 9) + 1;
+  const numX = (sizeFlag % 9) + 1;
+  const quantisedMaximumValue = decode83(blurHash[1]);
+  const maximumValue = (quantisedMaximumValue + 1) / 166;
+
+  const colors: number[][] = [];
+  colors.push(decodeDC(decode83(blurHash.substring(2, 6))));
+  let pos = 6;
+  for (let i = 1; i < numX * numY; i++) {
+    colors.push(decodeAC(decode83(blurHash.substring(pos, pos + 2)), maximumValue * punch));
+    pos += 2;
+  }
+
+  const pixels = new Uint8ClampedArray(width * height * 4);
+  let idx = 0;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      let r = 0, g = 0, b = 0;
+      for (let j = 0; j < numY; j++) {
+        for (let i = 0; i < numX; i++) {
+          const basis = Math.cos((Math.PI * x * i) / width) * Math.cos((Math.PI * y * j) / height);
+          const color = colors[i + j * numX];
+          r += color[0] * basis;
+          g += color[1] * basis;
+          b += color[2] * basis;
+        }
+      }
+      pixels[idx++] = linearTosRGB(r);
+      pixels[idx++] = linearTosRGB(g);
+      pixels[idx++] = linearTosRGB(b);
+      pixels[idx++] = 255;
+    }
+  }
+  return pixels;
+}
+
+function buildPreviewJsonUrl(url: string | undefined | null) {
+  if (!url) return null;
+  const parts = url.split('/-/');
+  const base = parts[0];
+  return `${base}/-/preview/-/json/`;
+}
+
+function useBlurHashDataUrl(inputUrl: string | undefined | null) {
+  const [dataUrl, setDataUrl] = React.useState<string | null>(null);
+  React.useEffect(() => {
+    let cancelled = false;
+    async function run() {
+      const previewJson = buildPreviewJsonUrl(inputUrl);
+      if (!previewJson) return;
+      try {
+        const res = await fetch(previewJson);
+        if (!res.ok) return;
+        const json = await res.json();
+        const bh = json?.blurhash;
+        const w = 32, h = 32;
+        const pixels = decodeBlurHash(bh, w, h);
+        if (!pixels) return;
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        const imageData = ctx.createImageData(w, h);
+        imageData.data.set(pixels);
+        ctx.putImageData(imageData, 0, 0);
+        const url = canvas.toDataURL();
+        if (!cancelled) setDataUrl(url);
+      } catch (e) {
+        console.warn('blurhash preview fetch failed', e);
+      }
+    }
+    run();
+    return () => { cancelled = true; };
+  }, [inputUrl]);
+  return dataUrl;
+}
+type PrefillState = {
+  workflowId: string;
+  formValues: Record<string, string>;
+  primaryImages: string[];
+};
+
 function parseAspect(aspect: string): number {
   const [w, h] = aspect.split(':').map(Number);
   return w / h;
@@ -77,6 +198,8 @@ export const WorkflowRunner: React.FC = () => {
   const [cropperOpen, setCropperOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [pendingPrefill, setPendingPrefill] = useState<PrefillState | null>(null);
+  const [recreateParentRunId, setRecreateParentRunId] = useState<string | null>(null);
 
   const workflow = useMemo(
     () => workflows.find(w => w.id === workflowId)!,
@@ -84,11 +207,23 @@ export const WorkflowRunner: React.FC = () => {
   );
 
   React.useEffect(() => {
+    if (pendingPrefill && pendingPrefill.workflowId === workflowId) {
+      setFormValues(pendingPrefill.formValues || {});
+      setPrimaryImages(pendingPrefill.primaryImages || []);
+      setImagePreview(
+        pendingPrefill.primaryImages && pendingPrefill.primaryImages[0]
+          ? pendingPrefill.primaryImages[0]
+          : null
+      );
+      setError(null);
+      setPendingPrefill(null);
+      return;
+    }
     setFormValues({});
     setPrimaryImages([]);
     setImagePreview(null);
     setError(null);
-  }, [workflowId]);
+  }, [workflowId, pendingPrefill]);
 
   const ui = workflow.meta?.ui;
   const primaryAspect = ui?.primaryMediaInput?.aspectRatio || '16:9';
@@ -236,8 +371,9 @@ export const WorkflowRunner: React.FC = () => {
 
     const requestId = createRequestId();
 
-    Meteor.call('workflows.run', workflow.id, input, requestId, (err, res) => {
+    Meteor.call('workflows.run', workflow.id, input, requestId, recreateParentRunId, (err, res) => {
       setRunning(false);
+      setRecreateParentRunId(null);
       if (err) {
         console.error('❌ Workflow error:', err);
         setError(err.message || 'An unexpected error occurred. Please try again.');
@@ -247,7 +383,54 @@ export const WorkflowRunner: React.FC = () => {
       setError(null);
       setLastResult(res);
       setLastRunId(res?.runId || null);
+      // Clear images after submit
+      setPrimaryImages([]);
+      setImagePreview(null);
     });
+  };
+
+  const handleRecreateFromRun = (sourceRun: Run) => {
+    const workflowForRun = workflows.find(w => w.id === sourceRun.workflowId);
+    const uiForRun = workflowForRun?.meta?.ui;
+    const primaryFields: string[] =
+      (uiForRun as any)?.primaryMediaInputs?.map((p: any) => p.field).filter(Boolean) ||
+      (uiForRun?.primaryMediaInput?.field ? [uiForRun.primaryMediaInput.field] : []);
+
+    if (primaryFields.length === 0 && uiForRun?.primaryMediaInput?.field) {
+      primaryFields.push(uiForRun.primaryMediaInput.field);
+    }
+
+    const sourceInput = (sourceRun as any).input || {};
+    let primaryImagesFromRun = primaryFields
+      .map(field => sourceInput?.[field])
+      .filter(Boolean) as string[];
+
+    // Fallback: try any input keys that look like image/frame fields
+    if (!primaryImagesFromRun.length) {
+      const imageKeys = Object.keys(sourceInput || {}).filter(k =>
+        /^image|^frame/i.test(k)
+      );
+      primaryImagesFromRun = imageKeys
+        .map(k => sourceInput[k])
+        .filter(Boolean) as string[];
+    }
+
+    const nextFormValues: Record<string, string> = {};
+    Object.entries(sourceInput || {}).forEach(([key, value]) => {
+      if (primaryFields.includes(key)) return;
+      if (value === undefined || value === null) return;
+      if (typeof value === 'object') return;
+      nextFormValues[key] = String(value);
+    });
+
+    setPendingPrefill({
+      workflowId: sourceRun.workflowId,
+      formValues: nextFormValues,
+      primaryImages: primaryImagesFromRun,
+    });
+    setRecreateParentRunId(sourceRun.parentRunId || sourceRun.runId);
+    setWorkflowId(sourceRun.workflowId);
+    setImagePreview(primaryImagesFromRun[0] || null);
   };
 
   return (
@@ -315,7 +498,7 @@ export const WorkflowRunner: React.FC = () => {
           </div>
         )}
 
-        <RecentRuns runs={runs} runsSubReady={runsSubReady} />
+        <RecentRuns runs={runs} runsSubReady={runsSubReady} onRecreate={handleRecreateFromRun} />
 
         {lastResult && (
           <pre className="text-xs bg-white border border-slate-200 rounded-lg p-3 overflow-x-auto text-slate-800">
@@ -349,7 +532,7 @@ export const WorkflowRunner: React.FC = () => {
         console.log('  Passing selectedAspect:', currentAspectRatio);
         return (
           <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-            <div className="relative w-full max-w-6xl h-[90vh] bg-white rounded-2xl border border-gray-200 shadow-2xl flex flex-col">
+            <div className="relative w-full max-w-6xl min-w-[640px] h-[90vh] bg-white rounded-2xl border border-gray-200 shadow-2xl flex flex-col">
               <div className="flex items-center justify-between px-4 py-3 border-b border-gray-200 flex-shrink-0">
                 <div>
                   <div className="text-sm font-semibold text-gray-900">Crop Frames</div>
@@ -364,8 +547,8 @@ export const WorkflowRunner: React.FC = () => {
                   </button>
                 </div>
               </div>
-              <div className="flex-1 p-4 overflow-hidden">
-                <div className="h-full w-full [&>div]:max-w-full [&>div]:mx-auto [&>div]:p-4 [&>div]:h-full [&>div]:overflow-hidden">
+              <div className="flex-1 p-4 overflow-auto">
+                <div className="h-full w-auto [&>div]:max-w-full [&>div]:mx-auto [&>div]:p-4 [&>div]:h-full [&>div]:min-h-0 [&>div]:overflow-auto">
                   <MultiFrameUploadcareCropper
                     aspectOptions={aspectOptions}
                     selectedAspect={currentAspectRatio}
@@ -399,21 +582,51 @@ function SearchBar() {
   );
 }
 
-function RecentRuns({ runs, runsSubReady }: { runs: Run[]; runsSubReady: boolean }) {
-  const groupedRuns = useMemo(() => {
-    const grouped: Record<string, Run[]> = {};
+function RecentRuns({ runs, runsSubReady, onRecreate }: { runs: Run[]; runsSubReady: boolean; onRecreate: (run: Run) => void }) {
+  const groupedByParent = useMemo(() => {
+    const map: Record<string, Run[]> = {};
     runs.forEach(run => {
-      const date = new Date(run.createdAt).toLocaleDateString('en-US', {
+      const key = run.parentRunId || run.runId;
+      if (!map[key]) map[key] = [];
+      map[key].push(run);
+    });
+    Object.values(map).forEach(group => {
+      group.sort(
+        (a, b) =>
+          new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+      );
+    });
+    return map;
+  }, [runs]);
+
+  const groupedRows = useMemo(() => {
+    const seen = new Set<string>();
+    const rows: { primary: Run; group: Run[] }[] = [];
+    runs.forEach(run => {
+      const key = run.parentRunId || run.runId;
+      if (seen.has(key)) return;
+      seen.add(key);
+      const group = groupedByParent[key] || [run];
+      const primary = group[0] || run;
+      rows.push({ primary, group });
+    });
+    return rows;
+  }, [runs, groupedByParent]);
+
+  const runsByDate = useMemo(() => {
+    const grouped: Record<string, { primary: Run; group: Run[] }[]> = {};
+    groupedRows.forEach(row => {
+      const date = new Date(row.primary.createdAt).toLocaleDateString('en-US', {
         month: 'short',
         day: 'numeric',
       });
       if (!grouped[date]) {
         grouped[date] = [];
       }
-      grouped[date].push(run);
+      grouped[date].push(row);
     });
     return grouped;
-  }, [runs]);
+  }, [groupedRows]);
 
   if (!runsSubReady) {
     return (
@@ -424,7 +637,7 @@ function RecentRuns({ runs, runsSubReady }: { runs: Run[]; runsSubReady: boolean
     );
   }
 
-  if (runs.length === 0) {
+  if (groupedRows.length === 0) {
     return (
       <div className="space-y-3">
         <p className="text-sm font-medium text-gray-600">Recent Runs</p>
@@ -435,12 +648,12 @@ function RecentRuns({ runs, runsSubReady }: { runs: Run[]; runsSubReady: boolean
 
   return (
     <div className="space-y-6">
-      {Object.entries(groupedRuns).map(([date, dateRuns]) => (
+      {Object.entries(runsByDate).map(([date, dateRuns]) => (
         <div key={date}>
           <p className="text-md font-medium text-gray-600 mb-4.5">{date}</p>
           <div className="space-y-4">
-            {dateRuns.map(run => (
-              <RunCard key={run._id || run.runId} run={run} />
+            {dateRuns.map(row => (
+              <RunCard key={row.primary._id || row.primary.runId} run={row.primary} runGroup={row.group} onRecreate={onRecreate} />
             ))}
           </div>
         </div>
@@ -449,15 +662,20 @@ function RecentRuns({ runs, runsSubReady }: { runs: Run[]; runsSubReady: boolean
   );
 }
 
-function RunCard({ run }: { run: Run }) {
-  const outputsSubReady = useSubscribe('outputs.byRun', run.runId);
+function RunCard({ run, runGroup, onRecreate }: { run: Run; runGroup: Run[]; onRecreate: (run: Run) => void }) {
+  const groupRunIds = React.useMemo(() => {
+    const ids = (runGroup && runGroup.length ? runGroup : [run]).map(r => r.runId);
+    return Array.from(new Set(ids));
+  }, [runGroup, run]);
+
+  const outputsSubReady = useSubscribe('outputs.byRuns', groupRunIds);
   const outputs = useFind(
     () =>
       Outputs.find(
-        { runId: run.runId, deletedAt: { $exists: false } },
+        { runId: { $in: groupRunIds }, deletedAt: { $exists: false } },
         { sort: { createdAt: 1 } }
       ) as Mongo.Cursor<GenerationOutput>,
-    [run.runId]
+    [groupRunIds.join(',')]
   );
 
   const videoOutputs = outputs.filter(o => o.kind === 'video');
@@ -478,8 +696,7 @@ function RunCard({ run }: { run: Run }) {
   };
 
   const handleRecreate = () => {
-    // TODO: Implement recreate functionality
-    console.log('Recreate run:', run.runId);
+    onRecreate(run);
   };
 
   // Get workflow label (1-2 words)
@@ -513,9 +730,15 @@ function RunCard({ run }: { run: Run }) {
             <OutputThumbnail key={output._id || idx} output={output} />
           ))
         ) : (
-          <div className="w-full rounded-lg border border-gray-200 bg-gray-50 flex items-center justify-center text-xs text-gray-400" style={{ aspectRatio: '9/16', minHeight: 200 }}>
-            {outputsSubReady ? 'No outputs' : 'Loading...'}
-          </div>
+          <BlurPlaceholder
+            loading={!outputsSubReady}
+            imageUrl={
+              (run.input as any)?.imageUrl ||
+              (run.input as any)?.image1Url ||
+              (run.input as any)?.imageUrl2 ||
+              (run.input as any)?.image2Url
+            }
+          />
         )}
       </div>
 
@@ -680,10 +903,7 @@ function OutputThumbnail({ output }: { output: GenerationOutput }) {
         onMouseEnter={() => setIsHovered(true)}
         onMouseLeave={() => setIsHovered(false)}
       >
-        <button
-          className="transition-opacity duration-200 focus-ring !opacity-100 w-full h-full rounded-lg overflow-hidden bg-gray-100 relative"
-          type="button"
-        >
+        <div className="transition-opacity duration-200 focus-ring !opacity-100 w-full h-full rounded-lg overflow-hidden bg-gray-100 relative">
           <div className="relative w-full h-full">
             {output.thumbnailUrl && (
               <img
@@ -716,7 +936,7 @@ function OutputThumbnail({ output }: { output: GenerationOutput }) {
               </div>
             )}
           </div>
-        </button>
+        </div>
         <div
           className={`pointer-events-none absolute inset-x-1.5 top-1.5 flex justify-between gap-1.5 md:opacity-0 transition-opacity duration-200 z-20 ${
             isHovered ? 'opacity-100' : 'opacity-0'
@@ -826,6 +1046,20 @@ function GenerationComposer({
   // Get number of frame inputs from workflow config
   const frameInputs = (ui as any)?.primaryMediaInputs?.length || 1;
 
+  const removeFrameImage = (idx: number) => {
+    setPrimaryImages(prev => {
+      const next = [...prev];
+      next[idx] = '';
+      // Trim trailing empties so we don't keep ghost slots
+      while (next.length && !next[next.length - 1]) {
+        next.pop();
+      }
+      const first = next.find(Boolean) || null;
+      setImagePreview(first);
+      return next;
+    });
+  };
+
   return (
     <div className="space-y-1.5">
       <div className="mx-auto overflow-visible rounded-2xl border border-gray-200 bg-white max-w-[544px]">
@@ -838,6 +1072,8 @@ function GenerationComposer({
                 onClick={openCropper}
                 label={frameInputs > 1 ? `Frame ${idx + 1}` : 'Frame cropper'}
                 hasImage={!!primaryImages[idx]}
+                imageUrl={primaryImages[idx] || undefined}
+                onDelete={() => removeFrameImage(idx)}
               />
             ))}
           </div>
@@ -933,32 +1169,77 @@ function ImageRefsCard({
   aspect = '16:9', 
   onClick, 
   label = 'Frame cropper',
-  hasImage = false
+  hasImage = false,
+  imageUrl,
+  onDelete,
 }: { 
   aspect?: string; 
   onClick: () => void;
   label?: string;
   hasImage?: boolean;
+  imageUrl?: string;
+  onDelete?: () => void;
 }) {
   const [width, height] = String(aspect || '16:9')
     .split(':')
     .map(Number);
   const ratio = height ? width / height : 1;
 
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      onClick();
+    }
+  };
+
   return (
-    <button
-      type="button"
+    <div
+      role="button"
+      tabIndex={0}
       onClick={onClick}
+      onKeyDown={handleKeyDown}
       style={{ aspectRatio: `${width}/${height}`, height: 59, width: 59 * ratio }}
-      className={`group flex flex-none items-center justify-center gap-1.5 overflow-hidden rounded-xl border px-2 text-xs font-medium transition-colors ${
+      className={`group relative flex flex-none items-center justify-center gap-1.5 overflow-hidden rounded-xl border px-2 text-xs font-medium transition-colors cursor-pointer ${
         hasImage 
           ? 'border-solid border-green-300 bg-green-50 text-green-700 hover:border-green-400 hover:bg-green-100' 
           : 'border-dashed border-gray-200 bg-gray-50 text-slate-500 hover:border-gray-300 hover:bg-gray-100'
       }`}
     >
+      {imageUrl ? (
+        <>
+          <img
+            src={imageUrl}
+            alt={label}
+            className="absolute inset-0 h-full w-full object-cover"
+            draggable={false}
+          />
+          <div className="absolute inset-0 bg-black/20 opacity-0 transition-opacity group-hover:opacity-100" />
+          {onDelete && (
+            <div
+              role="button"
+              tabIndex={0}
+              onClick={e => {
+                e.stopPropagation();
+                onDelete();
+              }}
+              onKeyDown={e => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  onDelete();
+                }
+              }}
+              className="absolute top-1 right-1 inline-flex h-5 w-5 items-center justify-center rounded-full bg-white/90 text-gray-700 shadow hover:bg-white opacity-0 transition-opacity group-hover:opacity-100 cursor-pointer"
+              aria-label="Remove image"
+            >
+              ×
+            </div>
+          )}
+        </>
+      ) : null}
       <Icon.Layers className={`h-4 w-4 ${hasImage ? 'text-green-500 group-hover:text-green-700' : 'text-gray-400 group-hover:text-gray-600'}`} />
       <span className={`whitespace-nowrap ${hasImage ? 'text-green-700' : 'text-slate-600'}`}>{label}</span>
-    </button>
+    </div>
   );
 }
 
@@ -982,6 +1263,22 @@ function PromptTextarea({
         value={value}
         onChange={e => onChange(e.target.value)}
       />
+    </div>
+  );
+}
+
+function BlurPlaceholder({ loading, imageUrl }: { loading: boolean; imageUrl?: string | null }) {
+  const dataUrl = useBlurHashDataUrl(imageUrl);
+  return (
+    <div
+      className="w-full rounded-lg border border-gray-200 bg-gray-50 flex items-center justify-center text-xs text-gray-400 overflow-hidden"
+      style={{ aspectRatio: '9/16', minHeight: 200 }}
+    >
+      {dataUrl ? (
+        <img src={dataUrl} alt="placeholder" className="w-full h-full object-cover" />
+      ) : (
+        <span>{loading ? 'Loading...' : 'No outputs'}</span>
+      )}
     </div>
   );
 }
