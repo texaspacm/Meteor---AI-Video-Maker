@@ -45,6 +45,18 @@ export const MODEL_CAPABILITIES: ModelCapabilities[] = [
     resolutions: ['720p', '1080p'],
   },
   {
+    provider: 'runway',
+    model: 'gen3a_turbo',
+    kind: 'video',
+    defaultAspectRatio: '16:9',
+    aspectRatios: [
+      { id: '9:16',  width: 768, height: 1344, label: '9:16 (vertical)' },
+      { id: '16:9',  width: 1344, height: 768, label: '16:9 (landscape)' },
+      { id: '1:1',   width: 1024, height: 1024, label: '1:1 (square)' },
+    ],
+    resolutions: ['720p', '1080p'],
+  },
+  {
     provider: 'luma',
     model: 'ray-2',
     kind: 'video',

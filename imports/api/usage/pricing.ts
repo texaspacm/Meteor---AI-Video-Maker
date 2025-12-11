@@ -19,6 +19,13 @@ export const PRICING_RULES: PricingRule[] = [
     unitPriceUsd: 0.02,
   },
   {
+    provider: 'runway',
+    model: 'gen3a_turbo',
+    endpoint: 'imageToVideo',
+    unit: 'second',
+    unitPriceUsd: 0.05,
+  },
+  {
     provider: 'luma',
     model: 'ray-2',
     endpoint: 'imageToVideo',

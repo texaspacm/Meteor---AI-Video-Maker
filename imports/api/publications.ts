@@ -52,3 +52,14 @@ Meteor.publish('providers.adminAll', function () {
   }
   return Providers.find({});
 });
+
+Meteor.publish('usage.byRuns', function (runIds: string[]) {
+  if (!Array.isArray(runIds) || runIds.length === 0) {
+    this.ready();
+    return;
+  }
+  const { Usage } = require('./collections/Usage');
+  return Usage.find({
+    runId: { $in: runIds },
+  });
+});

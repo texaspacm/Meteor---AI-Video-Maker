@@ -3,7 +3,7 @@ import { Providers, ProviderConfig, ProviderKind } from '../collections/Provider
 import { MODEL_CAPABILITIES } from '../config/modelCapabilities';
 
 const DEFAULT_BASE_URLS: Record<string, string> = {
-  runway: 'https://api.runwayml.com/v1',
+  runway: 'https://api.dev.runwayml.com/v1',
   luma: 'https://api.lumalabs.ai/dream-machine/v1',
   openai: 'https://api.openai.com/v1',
   gemini: 'https://generativelanguage.googleapis.com/v1beta',
@@ -77,9 +77,9 @@ export async function getProviderConfig(provider: ProviderKind): Promise<Provide
     ...fromDb,
     apiKey: fromDb?.apiKey || defaults.apiKey,
     baseUrl: fromDb?.baseUrl || defaults.baseUrl,
-    // For Gemini, always use current default models to avoid stale IDs
+    // For Gemini and Runway, always use current default models to avoid stale IDs
     models:
-      provider === 'gemini'
+      provider === 'gemini' || provider === 'runway'
         ? defaults.models
         : fromDb?.models?.length
           ? fromDb.models

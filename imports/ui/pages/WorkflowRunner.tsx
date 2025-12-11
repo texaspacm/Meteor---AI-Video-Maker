@@ -6,6 +6,7 @@ import MultiFrameUploadcareCropper, {
   MultiFrameOutput,
 } from '../components/UploadcareImageCropper';
 import { realEstateImageToVideo } from '/imports/api/workflows/definitions/realEstateImageToVideo';
+import { realEstateImageToVideoRunway } from '/imports/api/workflows/definitions/realEstateImageToVideoRunway';
 import { imageToAngles } from '/imports/api/workflows/definitions/imageToAngles';
 import { closetStageAndAnimate } from '/imports/api/workflows/definitions/closetStageAndAnimate';
 import { smartRealEstateVideo } from '/imports/api/workflows/definitions/smartRealEstateVideo';
@@ -13,6 +14,7 @@ import { geminiRealEstateVideo } from '/imports/api/workflows/definitions/gemini
 import { fillTheCloset } from '/imports/api/workflows/definitions/fillTheCloset';
 import { Runs, Run } from '/imports/api/collections/Runs';
 import { Outputs, GenerationOutput } from '/imports/api/collections/Outputs';
+import { Usage, UsageRecord } from '/imports/api/collections/Usage';
 const Icon = {
   Search: (props: any) => (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" {...props}>
@@ -57,7 +59,7 @@ const Icon = {
   ),
 };
 
-const workflows = [realEstateImageToVideo, imageToAngles, closetStageAndAnimate, smartRealEstateVideo, geminiRealEstateVideo, fillTheCloset];
+const workflows = [realEstateImageToVideo, realEstateImageToVideoRunway, imageToAngles, closetStageAndAnimate, smartRealEstateVideo, geminiRealEstateVideo, fillTheCloset];
 const createRequestId = () =>
   `req_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
 
@@ -678,10 +680,20 @@ function RunCard({ run, runGroup, onRecreate }: { run: Run; runGroup: Run[]; onR
     [groupRunIds.join(',')]
   );
 
+  const usageSubReady = useSubscribe('usage.byRuns', groupRunIds);
+  const usageRecords = useFind(
+    () =>
+      Usage.find(
+        { runId: { $in: groupRunIds } },
+        { sort: { createdAt: 1 } }
+      ) as Mongo.Cursor<UsageRecord>,
+    [groupRunIds.join(',')]
+  );
+
   const videoOutputs = outputs.filter(o => o.kind === 'video');
   const workflow = workflows.find(w => w.id === run.workflowId);
   const [deleting, setDeleting] = React.useState(false);
-  const [showLogs, setShowLogs] = React.useState(false);
+  const [logsModalOpen, setLogsModalOpen] = React.useState(false);
 
   const handleDelete = () => {
     if (confirm('Are you sure you want to delete this run?')) {
@@ -842,33 +854,302 @@ function RunCard({ run, runGroup, onRecreate }: { run: Run; runGroup: Run[]; onR
         </div>
           
           <button
-            onClick={() => setShowLogs(!showLogs)}
+            onClick={() => setLogsModalOpen(true)}
             className="text-xs text-blue-600 hover:text-blue-700 underline text-left"
           >
-            {showLogs ? 'Hide logs' : 'Show logs'}
+            Show logs
           </button>
         </div>
-
-        {/* Logs section */}
-        {showLogs && (
-          <div className="mt-2 p-2 bg-gray-900 rounded text-xs text-gray-300 font-mono max-h-40 overflow-y-auto">
-            <div className="space-y-0.5">
-              <div className="text-green-400">Run ID: {run.runId}</div>
-              <div>Status: {run.status}</div>
-              {run.currentNodeId && <div>Node: {run.currentNodeId}</div>}
-              {typeof run.currentNodeIndex === 'number' && (
-                <div>Progress: {run.currentNodeIndex + 1}/{run.totalNodes}</div>
-              )}
-              {run.errorMessage && (
-                <div className="text-red-400">Error: {run.errorMessage}</div>
-              )}
-              {run.completedAt && (
-                <div>Completed: {new Date(run.completedAt).toLocaleString()}</div>
-          )}
-        </div>
-          </div>
-        )}
       </div>
+
+      {/* Logs Modal */}
+      {logsModalOpen && (
+        <div 
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              setLogsModalOpen(false);
+            }
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') {
+              setLogsModalOpen(false);
+            }
+          }}
+        >
+          <div className="relative w-full max-w-6xl h-[90vh] bg-gray-900 rounded-2xl border border-gray-700 shadow-2xl flex flex-col">
+            {/* Modal Header */}
+            <div className="flex items-center justify-between px-6 py-4 border-b border-gray-700 flex-shrink-0">
+              <div>
+                <div className="text-lg font-semibold text-white">Run Logs</div>
+                <div className="text-sm text-gray-400">{workflow?.meta?.label || run.workflowId}</div>
+              </div>
+              <div className="flex gap-2">
+                <button
+                  className="px-4 py-2 text-sm rounded-lg border border-gray-600 text-gray-300 hover:bg-gray-800 hover:text-white transition-colors"
+                  onClick={() => {
+                    const logsText = generateLogsText(run, runGroup, outputs, usageRecords, workflow);
+                    navigator.clipboard.writeText(logsText);
+                  }}
+                >
+                  Copy to clipboard
+                </button>
+                <button
+                  className="px-4 py-2 text-sm rounded-lg bg-gray-800 text-gray-300 hover:bg-gray-700 hover:text-white transition-colors"
+                  onClick={() => setLogsModalOpen(false)}
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+            
+            {/* Modal Body */}
+            <div className="flex-1 overflow-auto p-6">
+              <div className="text-xs text-gray-300 font-mono">
+                <RunLogs 
+                  run={run} 
+                  runGroup={runGroup} 
+                  outputs={outputs} 
+                  usageRecords={usageRecords}
+                  workflow={workflow}
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function generateLogsText(
+  run: Run,
+  runGroup: Run[],
+  outputs: GenerationOutput[],
+  usageRecords: UsageRecord[],
+  workflow: any
+): string {
+  const allRuns = runGroup && runGroup.length ? runGroup : [run];
+  const totalCost = usageRecords.reduce((sum, u) => sum + (u.estimatedUsd || 0), 0);
+  
+  let text = '═══════════════════════════════════════════════════════\n';
+  text += '                    RUN GROUP LOGS                     \n';
+  text += '═══════════════════════════════════════════════════════\n\n';
+  text += `Total Runs: ${allRuns.length}\n`;
+  text += `Total Cost: $${totalCost.toFixed(4)}\n`;
+  text += `Workflow: ${workflow?.meta?.label || run.workflowId}\n\n`;
+
+  allRuns.forEach((r, idx) => {
+    const runOutputs = outputs.filter(o => o.runId === r.runId);
+    const runUsage = usageRecords.filter(u => u.runId === r.runId);
+    const runCost = runUsage.reduce((sum, u) => sum + (u.estimatedUsd || 0), 0);
+
+    text += `\n${'─'.repeat(55)}\n`;
+    text += `RUN #${idx + 1} ${idx === 0 ? '(Primary)' : ''}\n`;
+    text += `${'─'.repeat(55)}\n\n`;
+    text += `Run ID: ${r.runId}\n`;
+    if (r.parentRunId) text += `Parent Run ID: ${r.parentRunId}\n`;
+    text += `Status: ${r.status.toUpperCase()}\n`;
+    text += `Created: ${new Date(r.createdAt).toLocaleString()}\n`;
+    if (r.completedAt) text += `Completed: ${new Date(r.completedAt).toLocaleString()}\n`;
+    if (typeof r.currentNodeIndex === 'number' && r.totalNodes) {
+      text += `Progress: ${r.currentNodeIndex + 1}/${r.totalNodes}\n`;
+    }
+    if (r.currentNodeId) text += `Current Node: ${r.currentNodeId}\n`;
+    if (r.errorMessage) text += `ERROR: ${r.errorMessage}\n`;
+    if (r.errorNodeId) text += `Failed at Node: ${r.errorNodeId}\n`;
+    text += `Cost: $${runCost.toFixed(4)}\n`;
+
+    if (r.input && Object.keys(r.input).length > 0) {
+      text += `\n── Input Data ──\n`;
+      Object.entries(r.input).forEach(([key, value]) => {
+        text += `  ${key}: ${JSON.stringify(value)}\n`;
+      });
+    }
+
+    if (runUsage.length > 0) {
+      text += `\n── Provider Calls ──\n`;
+      runUsage.forEach((u, uIdx) => {
+        text += `  [${uIdx + 1}] ${u.provider} • ${u.model || 'N/A'} • ${u.endpoint}\n`;
+        text += `      Node: ${u.nodeId}\n`;
+        if (u.inputChars) text += `      Input chars: ${u.inputChars}\n`;
+        if (u.inputTokens) text += `      Input tokens: ${u.inputTokens}\n`;
+        if (u.outputTokens) text += `      Output tokens: ${u.outputTokens}\n`;
+        if (u.outputDurationSeconds) text += `      Duration: ${u.outputDurationSeconds}s\n`;
+        if (u.outputResolution) text += `      Resolution: ${u.outputResolution}\n`;
+        if (u.estimatedUsd) text += `      Cost: $${u.estimatedUsd.toFixed(4)}\n`;
+        text += `      Time: ${new Date(u.createdAt).toLocaleString()}\n`;
+      });
+    }
+
+    if (runOutputs.length > 0) {
+      text += `\n── Outputs ──\n`;
+      runOutputs.forEach((o, oIdx) => {
+        text += `  [${oIdx + 1}] ${o.kind.toUpperCase()} • Node: ${o.nodeId}\n`;
+        text += `      URL: ${o.url}\n`;
+        if (o.thumbnailUrl) text += `      Thumbnail: ${o.thumbnailUrl}\n`;
+        if (o.meta && Object.keys(o.meta).length > 0) {
+          text += `      Metadata: ${JSON.stringify(o.meta, null, 2).split('\n').join('\n      ')}\n`;
+        }
+      });
+    }
+  });
+
+  text += `\n${'═'.repeat(55)}\n`;
+  text += `Generated: ${new Date().toLocaleString()}\n`;
+  text += `${'═'.repeat(55)}\n`;
+
+  return text;
+}
+
+function RunLogs({ 
+  run, 
+  runGroup, 
+  outputs, 
+  usageRecords,
+  workflow 
+}: { 
+  run: Run; 
+  runGroup: Run[]; 
+  outputs: GenerationOutput[];
+  usageRecords: UsageRecord[];
+  workflow: any;
+}) {
+  const allRuns = runGroup && runGroup.length ? runGroup : [run];
+  const totalCost = usageRecords.reduce((sum, u) => sum + (u.estimatedUsd || 0), 0);
+
+  return (
+    <div className="space-y-3">
+      {/* Header */}
+      <div className="border-b border-gray-700 pb-2">
+        <div className="text-green-400 font-bold text-sm">Run Group Logs</div>
+        <div className="text-gray-400 mt-1">
+          {allRuns.length} run{allRuns.length !== 1 ? 's' : ''} in group • 
+          Total cost: ${totalCost.toFixed(4)}
+        </div>
+      </div>
+
+      {/* Individual Runs */}
+      {allRuns.map((r, idx) => {
+        const runOutputs = outputs.filter(o => o.runId === r.runId);
+        const runUsage = usageRecords.filter(u => u.runId === r.runId);
+        const runCost = runUsage.reduce((sum, u) => sum + (u.estimatedUsd || 0), 0);
+
+        return (
+          <div key={r.runId} className="border-l-2 border-blue-600 pl-3 space-y-2">
+            {/* Run header */}
+            <div className="space-y-0.5">
+              <div className="text-yellow-400 font-semibold">
+                Run #{idx + 1} {idx === 0 && '(Primary)'}
+              </div>
+              <div className="text-green-400">ID: {r.runId}</div>
+              {r.parentRunId && <div className="text-gray-400">Parent: {r.parentRunId}</div>}
+              <div>Status: <span className={
+                r.status === 'completed' ? 'text-green-400' : 
+                r.status === 'failed' ? 'text-red-400' : 
+                r.status === 'running' ? 'text-blue-400' : 'text-gray-400'
+              }>{r.status}</span></div>
+              <div>Workflow: {workflow?.meta?.label || r.workflowId}</div>
+              <div>Created: {new Date(r.createdAt).toLocaleString()}</div>
+              {r.completedAt && <div>Completed: {new Date(r.completedAt).toLocaleString()}</div>}
+              {typeof r.currentNodeIndex === 'number' && r.totalNodes && (
+                <div>Progress: {r.currentNodeIndex + 1}/{r.totalNodes}</div>
+              )}
+              {r.currentNodeId && <div>Current Node: {r.currentNodeId}</div>}
+              {r.errorMessage && (
+                <div className="text-red-400 mt-1">Error: {r.errorMessage}</div>
+              )}
+              {r.errorNodeId && (
+                <div className="text-red-400">Failed at: {r.errorNodeId}</div>
+              )}
+              <div className="text-purple-400">Cost: ${runCost.toFixed(4)}</div>
+            </div>
+
+            {/* Input data */}
+            {r.input && Object.keys(r.input).length > 0 && (
+              <div className="space-y-1">
+                <div className="text-cyan-400 font-semibold">Input Data:</div>
+                {Object.entries(r.input).map(([key, value]) => {
+                  // Check if it's an image URL
+                  if (typeof value === 'string' && (
+                    key.toLowerCase().includes('image') || 
+                    key.toLowerCase().includes('frame') ||
+                    value.startsWith('http')
+                  )) {
+                    return (
+                      <div key={key} className="space-y-0.5">
+                        <div className="text-gray-400">{key}:</div>
+                        <div className="pl-2 text-blue-300 break-all">{String(value).substring(0, 100)}...</div>
+                        {value && typeof value === 'string' && value.startsWith('http') && (
+                          <div className="pl-2 mt-1">
+                            <img 
+                              src={value} 
+                              alt={key} 
+                              className="w-16 h-16 object-cover rounded border border-gray-600"
+                            />
+                          </div>
+                        )}
+                      </div>
+                    );
+                  }
+                  return (
+                    <div key={key} className="text-gray-300">
+                      <span className="text-gray-400">{key}:</span> {JSON.stringify(value)}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Usage/Provider Calls */}
+            {runUsage.length > 0 && (
+              <div className="space-y-1">
+                <div className="text-cyan-400 font-semibold">Provider Calls:</div>
+                {runUsage.map((u, uIdx) => (
+                  <div key={u._id || uIdx} className="pl-2 space-y-0.5 border-l border-gray-700">
+                    <div className="text-yellow-300">
+                      {u.provider} • {u.model || 'N/A'} • {u.endpoint}
+                    </div>
+                    <div className="text-gray-400">Node: {u.nodeId}</div>
+                    {u.inputChars && <div>Input chars: {u.inputChars}</div>}
+                    {u.inputTokens && <div>Input tokens: {u.inputTokens}</div>}
+                    {u.outputTokens && <div>Output tokens: {u.outputTokens}</div>}
+                    {u.outputDurationSeconds && <div>Duration: {u.outputDurationSeconds}s</div>}
+                    {u.outputResolution && <div>Resolution: {u.outputResolution}</div>}
+                    {u.estimatedUsd && (
+                      <div className="text-purple-400">Cost: ${u.estimatedUsd.toFixed(4)}</div>
+                    )}
+                    <div className="text-gray-500">{new Date(u.createdAt).toLocaleString()}</div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* Outputs */}
+            {runOutputs.length > 0 && (
+              <div className="space-y-1">
+                <div className="text-cyan-400 font-semibold">Outputs:</div>
+                {runOutputs.map((o, oIdx) => (
+                  <div key={o._id || oIdx} className="pl-2 space-y-0.5">
+                    <div className="text-yellow-300">
+                      {o.kind} • {o.nodeId}
+                    </div>
+                    <div className="text-blue-300 break-all">{o.url.substring(0, 80)}...</div>
+                    {o.thumbnailUrl && (
+                      <div>Thumbnail: {o.thumbnailUrl.substring(0, 60)}...</div>
+                    )}
+                    {o.meta && Object.keys(o.meta).length > 0 && (
+                      <div className="text-gray-400">
+                        Meta: {JSON.stringify(o.meta, null, 2)}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      })}
     </div>
   );
 }

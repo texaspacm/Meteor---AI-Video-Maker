@@ -29,6 +29,7 @@ export const ProviderAdmin: React.FC = () => {
 
   const [localConfigs, setLocalConfigs] = useState<ProviderMap>({});
   const [savingProvider, setSavingProvider] = useState<string | null>(null);
+  const [syncingProvider, setSyncingProvider] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
@@ -99,6 +100,21 @@ export const ProviderAdmin: React.FC = () => {
         return;
       }
       setSuccess(`${providerId} saved`);
+    });
+  };
+
+  const syncModels = (providerId: string) => {
+    setSyncingProvider(providerId);
+    setError(null);
+    setSuccess(null);
+
+    Meteor.call('providers.syncModels', providerId, (err: any, result: any) => {
+      setSyncingProvider(null);
+      if (err) {
+        setError(err.message || 'Failed to sync models');
+        return;
+      }
+      setSuccess(`${providerId} models synced (${result.modelCount} models)`);
     });
   };
 
@@ -285,13 +301,21 @@ export const ProviderAdmin: React.FC = () => {
             >
               {savingProvider === cfg.provider ? 'Saving…' : 'Save changes'}
             </button>
+            <button
+              className="px-4 py-2 rounded bg-purple-500 text-sm font-semibold disabled:opacity-50"
+              onClick={() => syncModels(cfg.provider)}
+              disabled={syncingProvider === cfg.provider}
+              title="Refresh models from code defaults"
+            >
+              {syncingProvider === cfg.provider ? 'Syncing…' : 'Sync models'}
+            </button>
             {success && <span className="text-xs text-emerald-400">{success}</span>}
             {error && <span className="text-xs text-rose-400">{error}</span>}
           </div>
         </div>
       );
     });
-  }, [ready, hasProviders, providers, localConfigs, savingProvider, error, success]);
+  }, [ready, hasProviders, providers, localConfigs, savingProvider, syncingProvider, error, success]);
 
   return (
     <div className="space-y-4">

@@ -1,6 +1,6 @@
 import { recordUsage } from '../usage/usageRecorder';
-import { textToImage, editImage, imageVariation } from '../providers/runway';
-import { imageToVideo, imagePairToVideo } from '../providers/luma';
+import { textToImage, editImage, imageVariation, imageToVideo as runwayImageToVideo } from '../providers/runway';
+import { imageToVideo as lumaImageToVideo, imagePairToVideo } from '../providers/luma';
 import { chatCompletion, visionAnalysis, enhancePrompt } from '../providers/openai';
 import { geminiGenerate, geminiVision, geminiEnhancePrompt, geminiImageGenerate } from '../providers/gemini';
 
@@ -174,23 +174,34 @@ export const nodeRunners: Record<string, any> = {
     console.log('  → prompt:', prompt);
 
     try {
-      // Currently only Luma is supported for image-to-video
-      if (provider !== 'luma') {
-        throw new Error(`Provider ${provider} not supported for image-to-video. Use 'luma'.`);
-      }
+      let result;
 
-      console.log('  → Calling Luma imageToVideo API...');
-      const result = await imageToVideo({
-        imageUrl,
-        prompt: prompt || '',
-        duration: durationSeconds,
-        aspectRatio,
-        resolution,
-        model,
-        keyframes,
-      });
-      
-      console.log('  ✅ Luma API returned result:', result);
+      if (provider === 'luma') {
+        console.log('  → Calling Luma imageToVideo API...');
+        result = await lumaImageToVideo({
+          imageUrl,
+          prompt: prompt || '',
+          duration: durationSeconds,
+          aspectRatio,
+          resolution,
+          model,
+          keyframes,
+        });
+        console.log('  ✅ Luma API returned result:', result);
+      } else if (provider === 'runway') {
+        console.log('  → Calling Runway imageToVideo API...');
+        result = await runwayImageToVideo({
+          imageUrl,
+          prompt: prompt || '',
+          duration: durationSeconds,
+          aspectRatio,
+          resolution,
+          model,
+        });
+        console.log('  ✅ Runway API returned result:', result);
+      } else {
+        throw new Error(`Provider ${provider} not supported for image-to-video. Use 'luma' or 'runway'.`);
+      }
 
       await context.recordUsage({
         runId: context.runId,

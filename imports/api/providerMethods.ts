@@ -1,6 +1,7 @@
 import { Meteor } from 'meteor/meteor';
-import { Providers, ProviderConfig } from './collections/Providers';
+import { Providers, ProviderConfig, ProviderKind } from './collections/Providers';
 import { assertAdmin } from './security';
+import { buildDefaultConfig } from './providers/config';
 
 Meteor.methods({
   async 'providers.upsert'(config: ProviderConfig) {
@@ -22,6 +23,29 @@ Meteor.methods({
         },
       }
     );
+  },
+
+  async 'providers.syncModels'(provider: ProviderKind) {
+    assertAdmin(this.userId);
+
+    const defaults = buildDefaultConfig(provider);
+    const existing = await Providers.findOneAsync({ provider });
+
+    if (!existing) {
+      throw new Meteor.Error('not-found', `Provider ${provider} not found`);
+    }
+
+    await Providers.updateAsync(
+      { provider },
+      {
+        $set: {
+          models: defaults.models,
+          updatedAt: new Date(),
+        },
+      }
+    );
+
+    return { success: true, modelCount: defaults.models.length };
   },
 });
 
