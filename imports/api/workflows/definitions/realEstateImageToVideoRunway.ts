@@ -1,16 +1,28 @@
 export const realEstateImageToVideoRunway = {
   id: 'real-estate-image-to-video-runway',
   meta: {
-    label: 'Animate Real Estate Photo (Runway)',
-    description: 'Turn a listing photo into a subtle cinematic video using Runway Gen-3 Alpha.',
+    label: 'Runway (gen3a_turbo)',
+    description: 'Turn a listing photo into a subtle cinematic video using Runway Gen-3 Alpha. Optionally provide a second image as the end keyframe for transitions.',
     ui: {
-      primaryMediaInput: {
-        field: 'imageUrl',
-        type: 'image',
-        provider: 'runway',
-        model: 'gen3a_turbo',
-        aspectRatio: '16:9',
-      },
+      primaryMediaInputs: [
+        {
+          field: 'imageUrl',
+          type: 'image',
+          label: 'Start Frame',
+          provider: 'runway',
+          model: 'gen3a_turbo',
+          aspectRatio: '16:9',
+        },
+        {
+          field: 'imageUrl2',
+          type: 'image',
+          label: 'End Frame (Optional)',
+          provider: 'runway',
+          model: 'gen3a_turbo',
+          aspectRatio: '16:9',
+          optional: true,
+        },
+      ],
       fields: [
         {
           name: 'prompt',
@@ -62,6 +74,7 @@ export const realEstateImageToVideoRunway = {
       type: 'image-to-video',
       inputs: {
         imageUrl: '$input.imageUrl',
+        imageUrl2: '$input.imageUrl2',  // Optional end keyframe
         prompt: 'motion-prompt.prompt',
         aspectRatio: '$input.aspectRatio',
         resolution: '$input.resolution',

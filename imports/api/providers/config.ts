@@ -10,17 +10,20 @@ const DEFAULT_BASE_URLS: Record<string, string> = {
 };
 
 function getEnvApiKey(provider: string): string | undefined {
+  const settings = Meteor.settings as any;
+  const privateSettings = settings?.private || {};
+  
   if (provider === 'runway') {
-    return process.env.RUNWAY_API_KEY || (Meteor.settings as any)?.runway?.apiKey;
+    return process.env.RUNWAY_API_KEY || privateSettings.RUNWAY_API_KEY || settings?.runway?.apiKey;
   }
   if (provider === 'luma') {
-    return process.env.LUMA_API_KEY || (Meteor.settings as any)?.luma?.apiKey;
+    return process.env.LUMA_API_KEY || privateSettings.LUMA_API_KEY || settings?.luma?.apiKey;
   }
   if (provider === 'openai') {
-    return process.env.OPENAI_API_KEY || (Meteor.settings as any)?.openai?.apiKey;
+    return process.env.OPENAI_API_KEY || privateSettings.OPENAI_API_KEY || settings?.openai?.apiKey;
   }
   if (provider === 'gemini') {
-    return process.env.GEMINI_API_KEY || (Meteor.settings as any)?.gemini?.apiKey;
+    return process.env.GEMINI_API_KEY || privateSettings.GEMINI_API_KEY || settings?.gemini?.apiKey;
   }
   return undefined;
 }

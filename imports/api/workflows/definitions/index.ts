@@ -1,5 +1,6 @@
 import { realEstateImageToVideo } from './realEstateImageToVideo';
 import { realEstateImageToVideoRunway } from './realEstateImageToVideoRunway';
+import { realEstateImageToVideoRunwayGen4 } from './realEstateImageToVideoRunwayGen4';
 import { imageToAngles } from './imageToAngles';
 import { closetStageAndAnimate } from './closetStageAndAnimate';
 import { smartRealEstateVideo } from './smartRealEstateVideo';
@@ -9,6 +10,7 @@ import { fillTheCloset } from './fillTheCloset';
 export const workflowsById: Record<string, any> = {
   [realEstateImageToVideo.id]: realEstateImageToVideo,
   [realEstateImageToVideoRunway.id]: realEstateImageToVideoRunway,
+  [realEstateImageToVideoRunwayGen4.id]: realEstateImageToVideoRunwayGen4,
   [imageToAngles.id]: imageToAngles,
   [closetStageAndAnimate.id]: closetStageAndAnimate,
   [smartRealEstateVideo.id]: smartRealEstateVideo,

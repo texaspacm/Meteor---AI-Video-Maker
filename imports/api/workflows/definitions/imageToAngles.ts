@@ -1,74 +1,88 @@
 export const imageToAngles = {
   id: 'real-estate-image-to-multi-angle',
   meta: {
-    label: 'Image → Multiple Angles',
-    description: 'Generate multiple angles of a listing photo.',
+    label: 'Image → Re-Angle (Luma)',
+    description: 'Upload a photo, Gemini analyzes it and writes a creative re-angle prompt, then Luma creates a video showing the new perspective.',
     ui: {
       primaryMediaInput: {
         field: 'imageUrl',
         type: 'image',
-        provider: 'runway',
-        model: 'gen4_image',
+        provider: 'luma',
+        model: 'ray-2',
         aspectRatio: '16:9',
       },
-      // Allow a second frame (optional) for providers that accept multiple images
-      primaryMediaInputs: [
-        { field: 'imageUrl', label: 'Frame 1' },
-        { field: 'imageUrl2', label: 'Frame 2 (optional)' },
-      ],
       fields: [
         {
-          name: 'prompt',
-          label: 'Prompt',
-          type: 'textarea',
-          default: 'Reimagine this {{roomType}} photo from a slightly different perspective.',
+          name: 'roomType',
+          label: 'Room/Scene Type',
+          type: 'text',
+          default: 'interior space',
         },
-        { name: 'roomType', label: 'Room Type', type: 'text' },
+        {
+          name: 'angleDirection',
+          label: 'Angle Direction',
+          type: 'select',
+          options: ['left', 'right', 'up', 'down', 'orbit', 'zoom in', 'zoom out', 'dolly forward'],
+          default: 'orbit',
+        },
+        {
+          name: 'aspectRatio',
+          label: 'Aspect Ratio',
+          type: 'select',
+          options: ['16:9', '9:16', '1:1'],
+          default: '16:9',
+        },
+        {
+          name: 'duration',
+          label: 'Duration (seconds)',
+          type: 'select',
+          options: [5, 9],
+          default: 5,
+        },
       ],
     },
   },
   nodes: [
     {
-      id: 'angle1-prompt',
+      id: 'build-analysis-prompt',
       type: 'prompt-builder',
       inputs: {
-        prompt: '$input.prompt',
         roomType: '$input.roomType',
+        angleDirection: '$input.angleDirection',
       },
       config: {
-        template: 'Reimagine this {{roomType}} photo from a slightly left-side perspective.',
+        template: 'Analyze this image of a {{roomType}}. Write a short, cinematic camera movement prompt that moves the camera {{angleDirection}}. Describe what the camera reveals as it moves. Keep it under 50 words. Output ONLY the prompt.',
       },
     },
     {
-      id: 'angle1-image',
-      type: 'image-variation',
+      id: 'analyze-and-prompt',
+      type: 'gemini-image-analyzer',
       inputs: {
         imageUrl: '$input.imageUrl',
-        anglePrompt: 'angle1-prompt.prompt',
+        prompt: 'build-analysis-prompt.prompt',
       },
       config: {
-        provider: 'runway',
+        model: 'gemini-2.5-flash-lite',
+        temperature: 0.8,
+        maxTokens: 200,
+        systemPrompt: 'You are an expert cinematographer. Write camera movement prompts for AI video generators. Be specific and cinematic. Output only the prompt, nothing else.',
       },
     },
     {
-      id: 'angle2-prompt',
-      type: 'prompt-builder',
+      id: 'create-angle-video',
+      type: 'image-to-video',
       inputs: {
-        roomType: '$input.roomType',
+        imageUrl: '$input.imageUrl',
+        prompt: 'analyze-and-prompt.analysis',
+        aspectRatio: '$input.aspectRatio',
+        duration: '$input.duration',
       },
       config: {
-        template: 'Reimagine this {{roomType}} photo from a slightly right-side perspective.',
-      },
-    },
-    {
-      id: 'angle2-image',
-      type: 'image-variation',
-      inputs: {
-        imageUrl: '$input.imageUrl2',
-        anglePrompt: 'angle2-prompt.prompt',
-      },
-      config: {
-        provider: 'runway',
+        provider: 'luma',
+        model: 'ray-2',
+        aspectRatio: '16:9',
+        resolution: '1080p',
+        duration: '5s',
       },
     },
   ],

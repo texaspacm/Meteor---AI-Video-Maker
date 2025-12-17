@@ -7,6 +7,7 @@ import MultiFrameUploadcareCropper, {
 } from '../components/UploadcareImageCropper';
 import { realEstateImageToVideo } from '/imports/api/workflows/definitions/realEstateImageToVideo';
 import { realEstateImageToVideoRunway } from '/imports/api/workflows/definitions/realEstateImageToVideoRunway';
+import { realEstateImageToVideoRunwayGen4 } from '/imports/api/workflows/definitions/realEstateImageToVideoRunwayGen4';
 import { imageToAngles } from '/imports/api/workflows/definitions/imageToAngles';
 import { closetStageAndAnimate } from '/imports/api/workflows/definitions/closetStageAndAnimate';
 import { smartRealEstateVideo } from '/imports/api/workflows/definitions/smartRealEstateVideo';
@@ -59,7 +60,7 @@ const Icon = {
   ),
 };
 
-const workflows = [realEstateImageToVideo, realEstateImageToVideoRunway, imageToAngles, closetStageAndAnimate, smartRealEstateVideo, geminiRealEstateVideo, fillTheCloset];
+const workflows = [realEstateImageToVideo, realEstateImageToVideoRunway, realEstateImageToVideoRunwayGen4, imageToAngles, closetStageAndAnimate, smartRealEstateVideo, geminiRealEstateVideo, fillTheCloset];
 const createRequestId = () =>
   `req_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
 
@@ -436,8 +437,8 @@ export const WorkflowRunner: React.FC = () => {
   };
 
   return (
-    <div className="relative flex min-h-screen bg-white text-slate-900">
-      <main className="mt-4 pb-[380px] px-4 w-full max-w-6xl mx-auto space-y-8">
+    <div className="relative flex min-h-screen bg-white text-slate-900 w-full">
+      <main className="mt-4 pb-[380px] px-6 w-full max-w-[1500px] mx-auto space-y-8">
         <div className="space-y-3">
           <button
             onClick={() => setFiltersOpen(!filtersOpen)}
@@ -733,13 +734,51 @@ function RunCard({ run, runGroup, onRecreate }: { run: Run; runGroup: Run[]; onR
   const firstOutput = videoOutputs[0];
   const metadata = firstOutput?.meta || {};
 
+  // Determine if videos are portrait orientation
+  const isPortrait = videoOutputs.some(o => {
+    const ar = o.meta?.aspectRatio || '16:9';
+    const [w, h] = ar.split(':').map(Number);
+    return h > w; // Portrait if height > width
+  });
+
+  // Build grid classes based on video count and orientation
+  const getGridClasses = () => {
+    const count = videoOutputs.length;
+    
+    if (isPortrait) {
+      // Portrait videos: horizontal row, fit as many as needed
+      return 'flex flex-row gap-2 justify-start items-start';
+    }
+    
+    // Landscape videos: smart grid based on count
+    switch (count) {
+      case 1:
+        return 'grid grid-cols-1 gap-2'; // Full width
+      case 2:
+        return 'grid grid-cols-2 gap-2'; // 50/50 split
+      case 3:
+        return 'grid grid-cols-2 gap-2'; // 2 on top, 1 bottom (spans handled in render)
+      default:
+        return 'grid grid-cols-2 gap-2'; // 2x2 grid for 4+
+    }
+  };
+
   return (
     <div className="mt-2.5 flex gap-3 items-start">
-      {/* Video outputs */}
-      <div className="flex-1 grid gap-1 lg:gap-2.5 grid-cols-2 xl:grid-cols-4">
+      {/* Video outputs with inline actions */}
+      <div className={`flex-1 ${getGridClasses()}`}>
         {videoOutputs.length > 0 ? (
           videoOutputs.map((output, idx) => (
-            <OutputThumbnail key={output._id || idx} output={output} />
+            <OutputThumbnail 
+              key={output._id || idx} 
+              output={output} 
+              isFullWidth={!isPortrait && videoOutputs.length === 1}
+              isPortrait={isPortrait}
+              onRecreate={handleRecreate}
+              onShowLogs={() => setLogsModalOpen(true)}
+              onDelete={handleDelete}
+              deleting={deleting}
+            />
           ))
         ) : (
           <BlurPlaceholder
@@ -750,122 +789,61 @@ function RunCard({ run, runGroup, onRecreate }: { run: Run; runGroup: Run[]; onR
               (run.input as any)?.imageUrl2 ||
               (run.input as any)?.image2Url
             }
+            aspectRatio={(run.input as any)?.aspectRatio || '16:9'}
+            isPortrait={(() => {
+              const ar = (run.input as any)?.aspectRatio || '16:9';
+              const [w, h] = ar.split(':').map(Number);
+              return h > w;
+            })()}
           />
         )}
       </div>
 
-      {/* Metadata & Actions - Fixed width right column */}
-      <div className="flex flex-col gap-2 w-48 flex-shrink-0">
-        {/* Category & Status */}
-        <div className="flex flex-col gap-1">
-          <p className="text-xs font-semibold text-gray-900">{shortLabel}</p>
-          {getStatusBadge()}
+      {/* Compact metadata sidebar */}
+      <div className="flex flex-col gap-1.5 w-36 flex-shrink-0">
+        <p className="text-xs font-semibold text-gray-900">{shortLabel}</p>
+        {getStatusBadge()}
+        
+        {/* Metadata row */}
+        {firstOutput && (
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-gray-500 mt-1">
+            {metadata.aspectRatio && <span>{metadata.aspectRatio}</span>}
+            {metadata.resolution && <span>{metadata.resolution}</span>}
+            {metadata.duration && <span>{metadata.duration}s</span>}
           </div>
+        )}
 
         {/* Input frames preview */}
         {run.input && (run.input.imageUrl || run.input.image1Url) && (
-          <div className="flex gap-1">
+          <div className="flex gap-1 mt-1">
             {run.input.imageUrl && (
-              <div className="w-8 h-8 rounded border border-gray-200 bg-gray-100 overflow-hidden">
-                <img src={run.input.imageUrl} alt="Input 1" className="w-full h-full object-cover" />
+              <div className="w-6 h-6 rounded border border-gray-200 bg-gray-100 overflow-hidden">
+                <img src={run.input.imageUrl} alt="Input" className="w-full h-full object-cover" />
               </div>
             )}
             {run.input.imageUrl2 && (
-              <div className="w-8 h-8 rounded border border-gray-200 bg-gray-100 overflow-hidden">
+              <div className="w-6 h-6 rounded border border-gray-200 bg-gray-100 overflow-hidden">
                 <img src={run.input.imageUrl2} alt="Input 2" className="w-full h-full object-cover" />
               </div>
             )}
             {run.input.image1Url && (
-              <div className="w-8 h-8 rounded border border-gray-200 bg-gray-100 overflow-hidden">
-                <img src={run.input.image1Url} alt="Input 1" className="w-full h-full object-cover" />
+              <div className="w-6 h-6 rounded border border-gray-200 bg-gray-100 overflow-hidden">
+                <img src={run.input.image1Url} alt="Input" className="w-full h-full object-cover" />
               </div>
             )}
             {run.input.image2Url && (
-              <div className="w-8 h-8 rounded border border-gray-200 bg-gray-100 overflow-hidden">
+              <div className="w-6 h-6 rounded border border-gray-200 bg-gray-100 overflow-hidden">
                 <img src={run.input.image2Url} alt="Input 2" className="w-full h-full object-cover" />
               </div>
             )}
           </div>
         )}
-
-        {/* Metadata icons */}
-        <div className="flex flex-col gap-1 text-xs text-gray-600">
-          {firstOutput && (
-            <>
-              <div className="flex items-center gap-1.5">
-                <Icon.Video className="h-3 w-3" />
-                <span>Video</span>
-              </div>
-              {metadata.aspectRatio && (
-                <div className="flex items-center gap-1.5">
-                  <div className="h-3 w-3 flex items-center justify-center">
-                    <div className="h-2 w-2 rounded-[1px] border border-current"></div>
-                  </div>
-                  <span>{metadata.aspectRatio}</span>
-                </div>
-              )}
-              {metadata.resolution && (
-                <div className="flex items-center gap-1.5">
-                  <Icon.Hash className="h-3 w-3" />
-                  <span>{metadata.resolution}</span>
-                </div>
-              )}
-              {metadata.duration && (
-                <div className="flex items-center gap-1.5">
-                  <svg className="h-3 w-3" viewBox="0 0 24 24" fill="none" stroke="currentColor">
-                    <circle cx="12" cy="12" r="10" strokeWidth="2"/>
-                    <path d="M12 6v6l4 2" strokeWidth="2"/>
-                  </svg>
-                  <span>{metadata.duration}s</span>
-                </div>
-              )}
-            </>
-          )}
-        </div>
-
-        {/* Actions */}
-        <div className="flex flex-col gap-1.5 mt-1">
-          <div className="flex gap-1">
-            <button
-              onClick={handleRecreate}
-              className="flex-1 inline-flex items-center justify-center text-xs px-2 py-1 rounded border border-gray-300 bg-white hover:bg-gray-50 text-gray-700 font-medium"
-            >
-              Recreate
-            </button>
-          <button
-            onClick={handleDelete}
-            disabled={deleting}
-              className="inline-flex items-center justify-center text-xs p-1 rounded border border-gray-300 bg-white hover:bg-red-50 hover:text-red-600 text-gray-600"
-            aria-label="Delete run"
-          >
-            {deleting ? (
-              <svg className="animate-spin h-3 w-3" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
-                <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
-                <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
-              </svg>
-            ) : (
-              <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-3 h-3">
-                <path d="M3 6h18"></path>
-                <path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"></path>
-                <path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"></path>
-              </svg>
-            )}
-          </button>
-        </div>
-          
-          <button
-            onClick={() => setLogsModalOpen(true)}
-            className="text-xs text-blue-600 hover:text-blue-700 underline text-left"
-          >
-            Show logs
-          </button>
-        </div>
       </div>
 
       {/* Logs Modal */}
       {logsModalOpen && (
         <div 
-          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+          className="fixed inset-0 z-[100] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
           onClick={(e) => {
             if (e.target === e.currentTarget) {
               setLogsModalOpen(false);
@@ -903,8 +881,8 @@ function RunCard({ run, runGroup, onRecreate }: { run: Run; runGroup: Run[]; onR
               </div>
             </div>
             
-            {/* Modal Body */}
-            <div className="flex-1 overflow-auto p-6">
+            {/* Modal Body - 50/50 Split */}
+            <div className="flex-1 overflow-y-auto p-6">
               <div className="text-xs text-gray-300 font-mono">
                 <RunLogs 
                   run={run} 
@@ -1002,6 +980,383 @@ function generateLogsText(
   return text;
 }
 
+// Visual Workflow Diagram Component
+function WorkflowDiagram({ 
+  workflow, 
+  run, 
+  usageRecords, 
+  outputs 
+}: { 
+  workflow: any; 
+  run: Run; 
+  usageRecords: UsageRecord[];
+  outputs: GenerationOutput[];
+}) {
+  const nodes = workflow?.nodes || [];
+  
+  // Get node status based on run progress
+  const getNodeStatus = (nodeId: string, nodeIndex: number) => {
+    if (run.errorNodeId === nodeId) return 'failed';
+    if (run.currentNodeId === nodeId && run.status === 'running') return 'running';
+    if (typeof run.currentNodeIndex === 'number') {
+      if (nodeIndex < run.currentNodeIndex) return 'completed';
+      if (nodeIndex === run.currentNodeIndex && run.status === 'completed') return 'completed';
+    }
+    if (run.status === 'completed') return 'completed';
+    return 'pending';
+  };
+
+  // Get usage records for a node
+  const getNodeUsage = (nodeId: string) => usageRecords.filter(u => u.nodeId === nodeId);
+  
+  // Get outputs for a node
+  const getNodeOutputs = (nodeId: string) => outputs.filter(o => o.nodeId === nodeId);
+
+  // Node type icons
+  const getNodeIcon = (type: string) => {
+    switch (type) {
+      case 'prompt-builder': return '📝';
+      case 'gemini-image-analyzer': return '🔍';
+      case 'image-to-video': return '🎬';
+      case 'image-gen': return '🖼️';
+      case 'image-edit': return '✏️';
+      case 'image-pair-to-video': return '🎞️';
+      default: return '⚙️';
+    }
+  };
+
+  // Status colors
+  const getStatusStyles = (status: string) => {
+    switch (status) {
+      case 'completed': return 'border-emerald-500 bg-emerald-500/10';
+      case 'running': return 'border-blue-500 bg-blue-500/10 animate-pulse';
+      case 'failed': return 'border-red-500 bg-red-500/10';
+      default: return 'border-gray-600 bg-gray-800/50';
+    }
+  };
+
+  const getStatusDot = (status: string) => {
+    switch (status) {
+      case 'completed': return 'bg-emerald-500';
+      case 'running': return 'bg-blue-500 animate-ping';
+      case 'failed': return 'bg-red-500';
+      default: return 'bg-gray-500';
+    }
+  };
+
+  return (
+    <div className="flex flex-col">
+      {/* Diagram Header */}
+      <div className="flex items-center gap-2 mb-4 pb-3 border-b border-gray-700">
+        <div className="text-lg font-semibold text-white">Workflow Pipeline</div>
+        <div className="flex gap-3 ml-auto text-xs">
+          <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-emerald-500"></span> Complete</span>
+          <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-blue-500"></span> Running</span>
+          <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-red-500"></span> Failed</span>
+          <span className="flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-gray-500"></span> Pending</span>
+        </div>
+      </div>
+
+      {/* Input Box */}
+      <div className="flex items-center mb-3">
+        <div className="flex-1 rounded-xl border-2 border-violet-500 bg-violet-500/10 p-3">
+          <div className="flex items-center gap-2 text-violet-300 font-medium text-sm mb-2">
+            <span className="text-lg">📥</span> Workflow Input
+          </div>
+          <div className="grid grid-cols-2 gap-2 text-xs">
+            {run.input && Object.entries(run.input).slice(0, 4).map(([key, value]) => (
+              <div key={key} className="flex items-center gap-2 bg-gray-800/50 rounded-lg p-2">
+                {typeof value === 'string' && value.startsWith('http') ? (
+                  <img src={value} alt={key} className="w-8 h-8 rounded object-cover" />
+                ) : null}
+                <div className="truncate">
+                  <div className="text-gray-400 text-[10px]">{key}</div>
+                  <div className="text-gray-200 truncate max-w-[100px]">
+                    {typeof value === 'string' && value.startsWith('http') 
+                      ? 'Image' 
+                      : String(value).substring(0, 20)}
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Connector Arrow */}
+      <div className="flex justify-center -my-1">
+        <div className="w-0.5 h-4 bg-gradient-to-b from-violet-500 to-gray-600"></div>
+      </div>
+      <div className="flex justify-center -mt-1 mb-2">
+        <svg className="w-4 h-4 text-gray-500" viewBox="0 0 16 16" fill="currentColor">
+          <path d="M8 12l-4-4h8l-4 4z" />
+        </svg>
+      </div>
+
+      {/* Nodes */}
+      <div className="space-y-3">
+        {nodes.map((node: any, idx: number) => {
+          const status = getNodeStatus(node.id, idx);
+          const nodeUsage = getNodeUsage(node.id);
+          const nodeOutputs = getNodeOutputs(node.id);
+          const [expandedInputs, setExpandedInputs] = React.useState<Record<string, boolean>>({});
+          const [expandedOutputs, setExpandedOutputs] = React.useState<Record<string, boolean>>({});
+          
+          // Resolve all inputs with their actual values and types
+          const getResolvedInputs = () => {
+            const resolved: Array<{key: string; type: 'image' | 'text' | 'prompt' | 'other'; value: any; source: string}> = [];
+            if (node.inputs) {
+              Object.entries(node.inputs).forEach(([key, expr]) => {
+                let value: any = null;
+                let source = String(expr);
+                let type: 'image' | 'text' | 'prompt' | 'other' = 'other';
+
+                if (typeof expr === 'string') {
+                  if (expr.startsWith('$input.')) {
+                    const inputKey = expr.slice('$input.'.length);
+                    value = run.input?.[inputKey];
+                    source = `input.${inputKey}`;
+                  } else if (expr.includes('.')) {
+                    const [nodeId, outKey] = expr.split('.');
+                    // Check if it's from a text output
+                    const textOutput = outputs.find(o => o.nodeId === nodeId && o.kind === 'text');
+                    if (textOutput) {
+                      value = textOutput.url;
+                    } else {
+                      const prevOutput = outputs.find(o => o.nodeId === nodeId);
+                      if (prevOutput?.url) {
+                        value = prevOutput.url;
+                      }
+                    }
+                    source = `${nodeId}.${outKey}`;
+                  }
+                }
+
+                // Determine type
+                if (key.toLowerCase().includes('image') || key.toLowerCase().includes('url') || key.toLowerCase().includes('frame')) {
+                  if (typeof value === 'string' && value.startsWith('http')) {
+                    type = 'image';
+                  }
+                }
+                if (key.toLowerCase().includes('prompt') || key.toLowerCase() === 'analysis') {
+                  type = 'prompt';
+                }
+                if (['duration', 'aspectRatio', 'resolution', 'roomType', 'angleDirection'].includes(key)) {
+                  type = 'text';
+                }
+
+                resolved.push({ key, type, value, source });
+              });
+            }
+            return resolved;
+          };
+
+          // Get all outputs with types
+          const getResolvedOutputs = () => {
+            const resolved: Array<{key: string; type: 'image' | 'video' | 'text'; value: any}> = [];
+            nodeOutputs.forEach((o, oIdx) => {
+              resolved.push({
+                key: o.kind === 'text' ? 'prompt' : o.kind,
+                type: o.kind as 'image' | 'video' | 'text',
+                value: o.url,
+              });
+            });
+            // Add pending output indicator for prompt nodes
+            if (['prompt-builder', 'gemini-image-analyzer'].includes(node.type) && !nodeOutputs.some(o => o.kind === 'text')) {
+              resolved.push({ key: 'prompt', type: 'text', value: null });
+            }
+            return resolved;
+          };
+
+          const resolvedInputs = getResolvedInputs();
+          const resolvedOutputs = getResolvedOutputs();
+          
+          // Get input icon based on type
+          const getInputIcon = (type: string) => {
+            switch (type) {
+              case 'image': return '🖼️';
+              case 'prompt': return '✨';
+              case 'text': return '📝';
+              default: return '📎';
+            }
+          };
+
+          // Get output icon based on type
+          const getOutputIcon = (type: string) => {
+            switch (type) {
+              case 'video': return '🎬';
+              case 'image': return '🖼️';
+              case 'text': return '✨';
+              default: return '📤';
+            }
+          };
+          
+          return (
+            <React.Fragment key={node.id}>
+              {/* Node Card - Clean Design */}
+              <div className={`relative rounded-xl border-2 transition-all ${getStatusStyles(status)}`}>
+                <div className="relative z-10 p-4">
+                  
+                  {/* TOP ROW: Input Pills */}
+                  {resolvedInputs.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5 mb-3">
+                      {resolvedInputs.map((input, iIdx) => (
+                        <div key={iIdx} className="relative">
+                          <button
+                            onClick={() => setExpandedInputs(prev => ({ ...prev, [input.key]: !prev[input.key] }))}
+                            className={`flex items-center gap-1.5 px-2 py-1 rounded-full text-[11px] font-medium transition-all
+                              ${input.type === 'image' ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 hover:bg-cyan-500/30' :
+                                input.type === 'prompt' ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40 hover:bg-amber-500/30' :
+                                'bg-gray-700/50 text-gray-300 border border-gray-600 hover:bg-gray-700'}`}
+                          >
+                            <span>{getInputIcon(input.type)}</span>
+                            <span>{input.key}</span>
+                            {input.value && (
+                              <svg className={`w-3 h-3 transition-transform ${expandedInputs[input.key] ? 'rotate-180' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+                              </svg>
+                            )}
+                          </button>
+                          
+                          {/* Expanded Input Value */}
+                          {expandedInputs[input.key] && input.value && (
+                            <div className="absolute left-0 top-full mt-1 z-20 w-64 bg-gray-800 border border-gray-600 rounded-lg p-2 shadow-xl">
+                              {input.type === 'image' && typeof input.value === 'string' && input.value.startsWith('http') ? (
+                                <img src={input.value} alt={input.key} className="w-full h-32 object-cover rounded" />
+                              ) : (
+                                <p className="text-xs text-gray-200 break-words">
+                                  {typeof input.value === 'string' ? input.value : JSON.stringify(input.value)}
+                                </p>
+                              )}
+                              <p className="text-[10px] text-gray-500 mt-1">from: {input.source}</p>
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* CENTER: Node Info */}
+                  <div className="flex items-center gap-3 mb-3">
+                    <div className="w-12 h-12 rounded-xl bg-gray-800/80 backdrop-blur flex items-center justify-center shadow-lg">
+                      <span className="text-2xl">{getNodeIcon(node.type)}</span>
+                    </div>
+                    <div className="flex-1">
+                      <div className="font-bold text-white text-base">{node.id}</div>
+                      <div className="text-sm text-gray-400">{node.type}</div>
+                      {nodeUsage.length > 0 && (
+                        <div className="flex items-center gap-2 mt-0.5">
+                          <span className="text-xs text-yellow-400 font-mono">{nodeUsage[0].provider}</span>
+                          <span className="text-xs text-gray-500">•</span>
+                          <span className="text-xs text-gray-400">{nodeUsage[0].model}</span>
+                          {nodeUsage[0].estimatedUsd && (
+                            <span className="text-xs text-emerald-400 ml-auto">${nodeUsage[0].estimatedUsd.toFixed(4)}</span>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                    <div className="relative">
+                      <div className={`w-4 h-4 rounded-full ${getStatusDot(status)} shadow-lg`}></div>
+                      {status === 'running' && (
+                        <div className="absolute inset-0 w-4 h-4 rounded-full bg-blue-500 animate-ping"></div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* BOTTOM ROW: Output Pills */}
+                  {resolvedOutputs.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5 justify-end">
+                      {resolvedOutputs.map((output, oIdx) => (
+                        <div key={oIdx} className="relative">
+                          <button
+                            onClick={() => output.value && setExpandedOutputs(prev => ({ ...prev, [`${output.key}-${oIdx}`]: !prev[`${output.key}-${oIdx}`] }))}
+                            className={`flex items-center gap-1.5 px-2 py-1 rounded-full text-[11px] font-medium transition-all
+                              ${output.type === 'video' ? 'bg-purple-500/20 text-purple-300 border border-purple-500/40 hover:bg-purple-500/30' :
+                                output.type === 'image' ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 hover:bg-emerald-500/30' :
+                                output.type === 'text' ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40 hover:bg-amber-500/30' :
+                                'bg-gray-700/50 text-gray-300 border border-gray-600'}`}
+                          >
+                            <span>{getOutputIcon(output.type)}</span>
+                            <span>{output.key}</span>
+                            {output.value ? (
+                              <svg className={`w-3 h-3 transition-transform ${expandedOutputs[`${output.key}-${oIdx}`] ? 'rotate-180' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+                              </svg>
+                            ) : (
+                              <span className="text-gray-500">→</span>
+                            )}
+                          </button>
+                          
+                          {/* Expanded Output Value */}
+                          {expandedOutputs[`${output.key}-${oIdx}`] && output.value && (
+                            <div className="absolute right-0 top-full mt-1 z-20 w-72 bg-gray-800 border border-gray-600 rounded-lg p-2 shadow-xl">
+                              {output.type === 'video' ? (
+                                <video src={output.value} className="w-full h-40 object-cover rounded" autoPlay loop muted playsInline />
+                              ) : output.type === 'image' ? (
+                                <img src={output.value} alt="output" className="w-full h-32 object-cover rounded" />
+                              ) : (
+                                <p className="text-xs text-gray-200 italic leading-relaxed max-h-32 overflow-y-auto">
+                                  "{output.value}"
+                                </p>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Connector between nodes */}
+              {idx < nodes.length - 1 && (
+                <div className="flex justify-center -my-1">
+                  <div className={`w-0.5 h-6 ${
+                    getNodeStatus(node.id, idx) === 'completed' 
+                      ? 'bg-gradient-to-b from-emerald-500 to-gray-600' 
+                      : 'bg-gray-700'
+                  }`}></div>
+                </div>
+              )}
+            </React.Fragment>
+          );
+        })}
+      </div>
+
+      {/* Final Output */}
+      {run.status === 'completed' && outputs.length > 0 && (
+        <>
+          <div className="flex justify-center -my-1 mt-2">
+            <div className="w-0.5 h-4 bg-gradient-to-b from-gray-600 to-emerald-500"></div>
+          </div>
+          <div className="flex justify-center -mt-1 mb-2">
+            <svg className="w-4 h-4 text-emerald-500" viewBox="0 0 16 16" fill="currentColor">
+              <path d="M8 12l-4-4h8l-4 4z" />
+            </svg>
+          </div>
+          <div className="rounded-xl border-2 border-emerald-500 bg-emerald-500/10 p-3 mt-2">
+            <div className="flex items-center gap-2 text-emerald-300 font-medium text-sm">
+              <span className="text-lg">✅</span> Workflow Complete
+            </div>
+            <div className="mt-2 flex gap-2">
+              {outputs.slice(-2).map((o, idx) => (
+                <div key={idx} className="flex items-center gap-2 bg-gray-800/50 rounded-lg p-2">
+                  {o.kind === 'video' ? (
+                    <video src={o.url} className="w-16 h-10 rounded object-cover" muted autoPlay loop playsInline />
+                  ) : (
+                    <img src={o.url} alt="output" className="w-10 h-10 rounded object-cover" />
+                  )}
+                  <span className="text-xs text-gray-300">{o.kind}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
 function RunLogs({ 
   run, 
   runGroup, 
@@ -1019,143 +1374,182 @@ function RunLogs({
   const totalCost = usageRecords.reduce((sum, u) => sum + (u.estimatedUsd || 0), 0);
 
   return (
-    <div className="space-y-3">
-      {/* Header */}
-      <div className="border-b border-gray-700 pb-2">
-        <div className="text-green-400 font-bold text-sm">Run Group Logs</div>
-        <div className="text-gray-400 mt-1">
-          {allRuns.length} run{allRuns.length !== 1 ? 's' : ''} in group • 
-          Total cost: ${totalCost.toFixed(4)}
-        </div>
-      </div>
-
-      {/* Individual Runs */}
-      {allRuns.map((r, idx) => {
-        const runOutputs = outputs.filter(o => o.runId === r.runId);
-        const runUsage = usageRecords.filter(u => u.runId === r.runId);
-        const runCost = runUsage.reduce((sum, u) => sum + (u.estimatedUsd || 0), 0);
-
-        return (
-          <div key={r.runId} className="border-l-2 border-blue-600 pl-3 space-y-2">
-            {/* Run header */}
-            <div className="space-y-0.5">
-              <div className="text-yellow-400 font-semibold">
-                Run #{idx + 1} {idx === 0 && '(Primary)'}
-              </div>
-              <div className="text-green-400">ID: {r.runId}</div>
-              {r.parentRunId && <div className="text-gray-400">Parent: {r.parentRunId}</div>}
-              <div>Status: <span className={
-                r.status === 'completed' ? 'text-green-400' : 
-                r.status === 'failed' ? 'text-red-400' : 
-                r.status === 'running' ? 'text-blue-400' : 'text-gray-400'
-              }>{r.status}</span></div>
-              <div>Workflow: {workflow?.meta?.label || r.workflowId}</div>
-              <div>Created: {new Date(r.createdAt).toLocaleString()}</div>
-              {r.completedAt && <div>Completed: {new Date(r.completedAt).toLocaleString()}</div>}
-              {typeof r.currentNodeIndex === 'number' && r.totalNodes && (
-                <div>Progress: {r.currentNodeIndex + 1}/{r.totalNodes}</div>
-              )}
-              {r.currentNodeId && <div>Current Node: {r.currentNodeId}</div>}
-              {r.errorMessage && (
-                <div className="text-red-400 mt-1">Error: {r.errorMessage}</div>
-              )}
-              {r.errorNodeId && (
-                <div className="text-red-400">Failed at: {r.errorNodeId}</div>
-              )}
-              <div className="text-purple-400">Cost: ${runCost.toFixed(4)}</div>
+    <div className="flex gap-6">
+      {/* Left Panel: JSON Logs - Narrow column */}
+      <div className="w-80 flex-shrink-0 pr-4 border-r border-gray-700 overflow-y-auto">
+        <div className="space-y-3">
+          {/* Header */}
+          <div className="border-b border-gray-700 pb-2">
+            <div className="text-green-400 font-bold text-sm">Execution Logs</div>
+            <div className="text-gray-400 mt-1">
+              {allRuns.length} run{allRuns.length !== 1 ? 's' : ''} in group • 
+              Total cost: ${totalCost.toFixed(4)}
             </div>
+          </div>
 
-            {/* Input data */}
-            {r.input && Object.keys(r.input).length > 0 && (
-              <div className="space-y-1">
-                <div className="text-cyan-400 font-semibold">Input Data:</div>
-                {Object.entries(r.input).map(([key, value]) => {
-                  // Check if it's an image URL
-                  if (typeof value === 'string' && (
-                    key.toLowerCase().includes('image') || 
-                    key.toLowerCase().includes('frame') ||
-                    value.startsWith('http')
-                  )) {
-                    return (
-                      <div key={key} className="space-y-0.5">
-                        <div className="text-gray-400">{key}:</div>
-                        <div className="pl-2 text-blue-300 break-all">{String(value).substring(0, 100)}...</div>
-                        {value && typeof value === 'string' && value.startsWith('http') && (
-                          <div className="pl-2 mt-1">
-                            <img 
-                              src={value} 
-                              alt={key} 
-                              className="w-16 h-16 object-cover rounded border border-gray-600"
-                            />
+          {/* Individual Runs */}
+          {allRuns.map((r, idx) => {
+            const runOutputs = outputs.filter(o => o.runId === r.runId);
+            const runUsage = usageRecords.filter(u => u.runId === r.runId);
+            const runCost = runUsage.reduce((sum, u) => sum + (u.estimatedUsd || 0), 0);
+
+            return (
+              <div key={r.runId} className="border-l-2 border-blue-600 pl-3 space-y-2">
+                {/* Run header */}
+                <div className="space-y-0.5">
+                  <div className="text-yellow-400 font-semibold">
+                    Run #{idx + 1} {idx === 0 && '(Primary)'}
+                  </div>
+                  <div className="text-green-400">ID: {r.runId}</div>
+                  {r.parentRunId && <div className="text-gray-400">Parent: {r.parentRunId}</div>}
+                  <div>Status: <span className={
+                    r.status === 'completed' ? 'text-green-400' : 
+                    r.status === 'failed' ? 'text-red-400' : 
+                    r.status === 'running' ? 'text-blue-400' : 'text-gray-400'
+                  }>{r.status}</span></div>
+                  <div>Workflow: {workflow?.meta?.label || r.workflowId}</div>
+                  <div>Created: {new Date(r.createdAt).toLocaleString()}</div>
+                  {r.completedAt && <div>Completed: {new Date(r.completedAt).toLocaleString()}</div>}
+                  {typeof r.currentNodeIndex === 'number' && r.totalNodes && (
+                    <div>Progress: {r.currentNodeIndex + 1}/{r.totalNodes}</div>
+                  )}
+                  {r.currentNodeId && <div>Current Node: {r.currentNodeId}</div>}
+                  {r.errorMessage && (
+                    <div className="text-red-400 mt-1">Error: {r.errorMessage}</div>
+                  )}
+                  {r.errorNodeId && (
+                    <div className="text-red-400">Failed at: {r.errorNodeId}</div>
+                  )}
+                  <div className="text-purple-400">Cost: ${runCost.toFixed(4)}</div>
+                </div>
+
+                {/* Input data */}
+                {r.input && Object.keys(r.input).length > 0 && (
+                  <div className="space-y-1">
+                    <div className="text-cyan-400 font-semibold">Input Data:</div>
+                    {Object.entries(r.input).map(([key, value]) => {
+                      // Check if it's an image URL
+                      if (typeof value === 'string' && (
+                        key.toLowerCase().includes('image') || 
+                        key.toLowerCase().includes('frame') ||
+                        value.startsWith('http')
+                      )) {
+                        return (
+                          <div key={key} className="space-y-0.5">
+                            <div className="text-gray-400">{key}:</div>
+                            <div className="pl-2 text-blue-300 break-all">{String(value).substring(0, 100)}...</div>
+                            {value && typeof value === 'string' && value.startsWith('http') && (
+                              <div className="pl-2 mt-1">
+                                <img 
+                                  src={value} 
+                                  alt={key} 
+                                  className="w-16 h-16 object-cover rounded border border-gray-600"
+                                />
+                              </div>
+                            )}
+                          </div>
+                        );
+                      }
+                      return (
+                        <div key={key} className="text-gray-300">
+                          <span className="text-gray-400">{key}:</span> {JSON.stringify(value)}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {/* Usage/Provider Calls */}
+                {runUsage.length > 0 && (
+                  <div className="space-y-1">
+                    <div className="text-cyan-400 font-semibold">Provider Calls:</div>
+                    {runUsage.map((u, uIdx) => (
+                      <div key={u._id || uIdx} className="pl-2 space-y-0.5 border-l border-gray-700">
+                        <div className="text-yellow-300">
+                          {u.provider} • {u.model || 'N/A'} • {u.endpoint}
+                        </div>
+                        <div className="text-gray-400">Node: {u.nodeId}</div>
+                        {u.inputChars && <div>Input chars: {u.inputChars}</div>}
+                        {u.inputTokens && <div>Input tokens: {u.inputTokens}</div>}
+                        {u.outputTokens && <div>Output tokens: {u.outputTokens}</div>}
+                        {u.outputDurationSeconds && <div>Duration: {u.outputDurationSeconds}s</div>}
+                        {u.outputResolution && <div>Resolution: {u.outputResolution}</div>}
+                        {u.estimatedUsd && (
+                          <div className="text-purple-400">Cost: ${u.estimatedUsd.toFixed(4)}</div>
+                        )}
+                        <div className="text-gray-500">{new Date(u.createdAt).toLocaleString()}</div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {/* Outputs */}
+                {runOutputs.length > 0 && (
+                  <div className="space-y-1">
+                    <div className="text-cyan-400 font-semibold">Outputs:</div>
+                    {runOutputs.map((o, oIdx) => (
+                      <div key={o._id || oIdx} className="pl-2 space-y-0.5">
+                        <div className="text-yellow-300">
+                          {o.kind} • {o.nodeId}
+                        </div>
+                        <div className="text-blue-300 break-all">{o.url.substring(0, 80)}...</div>
+                        {o.thumbnailUrl && (
+                          <div>Thumbnail: {o.thumbnailUrl.substring(0, 60)}...</div>
+                        )}
+                        {o.meta && Object.keys(o.meta).length > 0 && (
+                          <div className="text-gray-400">
+                            Meta: {JSON.stringify(o.meta, null, 2)}
                           </div>
                         )}
                       </div>
-                    );
-                  }
-                  return (
-                    <div key={key} className="text-gray-300">
-                      <span className="text-gray-400">{key}:</span> {JSON.stringify(value)}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-
-            {/* Usage/Provider Calls */}
-            {runUsage.length > 0 && (
-              <div className="space-y-1">
-                <div className="text-cyan-400 font-semibold">Provider Calls:</div>
-                {runUsage.map((u, uIdx) => (
-                  <div key={u._id || uIdx} className="pl-2 space-y-0.5 border-l border-gray-700">
-                    <div className="text-yellow-300">
-                      {u.provider} • {u.model || 'N/A'} • {u.endpoint}
-                    </div>
-                    <div className="text-gray-400">Node: {u.nodeId}</div>
-                    {u.inputChars && <div>Input chars: {u.inputChars}</div>}
-                    {u.inputTokens && <div>Input tokens: {u.inputTokens}</div>}
-                    {u.outputTokens && <div>Output tokens: {u.outputTokens}</div>}
-                    {u.outputDurationSeconds && <div>Duration: {u.outputDurationSeconds}s</div>}
-                    {u.outputResolution && <div>Resolution: {u.outputResolution}</div>}
-                    {u.estimatedUsd && (
-                      <div className="text-purple-400">Cost: ${u.estimatedUsd.toFixed(4)}</div>
-                    )}
-                    <div className="text-gray-500">{new Date(u.createdAt).toLocaleString()}</div>
+                    ))}
                   </div>
-                ))}
+                )}
               </div>
-            )}
+            );
+          })}
+        </div>
+      </div>
 
-            {/* Outputs */}
-            {runOutputs.length > 0 && (
-              <div className="space-y-1">
-                <div className="text-cyan-400 font-semibold">Outputs:</div>
-                {runOutputs.map((o, oIdx) => (
-                  <div key={o._id || oIdx} className="pl-2 space-y-0.5">
-                    <div className="text-yellow-300">
-                      {o.kind} • {o.nodeId}
-                    </div>
-                    <div className="text-blue-300 break-all">{o.url.substring(0, 80)}...</div>
-                    {o.thumbnailUrl && (
-                      <div>Thumbnail: {o.thumbnailUrl.substring(0, 60)}...</div>
-                    )}
-                    {o.meta && Object.keys(o.meta).length > 0 && (
-                      <div className="text-gray-400">
-                        Meta: {JSON.stringify(o.meta, null, 2)}
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        );
-      })}
+      {/* Right Panel: Visual Workflow Diagram */}
+      <div className="flex-1 pl-2">
+        <WorkflowDiagram 
+          workflow={workflow} 
+          run={run} 
+          usageRecords={usageRecords} 
+          outputs={outputs} 
+        />
+      </div>
     </div>
   );
 }
 
-function OutputThumbnail({ output }: { output: GenerationOutput }) {
+function OutputThumbnail({ 
+  output, 
+  isFullWidth = false,
+  isPortrait = false,
+  onRecreate,
+  onShowLogs,
+  onDelete,
+  deleting = false,
+}: { 
+  output: GenerationOutput;
+  isFullWidth?: boolean;
+  isPortrait?: boolean;
+  onRecreate?: () => void;
+  onShowLogs?: () => void;
+  onDelete?: () => void;
+  deleting?: boolean;
+}) {
   const [isHovered, setIsHovered] = React.useState(false);
+  const [isLiked, setIsLiked] = React.useState(!!output.likedAt);
+
+  const toggleHeart = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    const method = isLiked ? 'outputs.unheart' : 'outputs.heart';
+    Meteor.call(method, output._id);
+    setIsLiked(!isLiked);
+  };
 
   // For Luma videos, check if we should show progress video or final video
   const isLumaVideo = output.kind === 'video' && output.meta?.provider === 'luma';
@@ -1168,17 +1562,27 @@ function OutputThumbnail({ output }: { output: GenerationOutput }) {
     ? progressVideoUrl 
     : (finalVideoUrl || output.url); // Prefer final video, fallback to output.url
 
-  console.log('📹 OutputThumbnail render:', {
-    isLumaVideo,
-    progressVideoUrl: progressVideoUrl ? progressVideoUrl.substring(0, 60) + '...' : null,
-    finalVideoUrl: finalVideoUrl ? finalVideoUrl.substring(0, 60) + '...' : null,
-    isCompleted,
-    usingVideoUrl: videoUrl.substring(0, 60) + '...',
-    state: output.meta?.state,
-  });
+  // Get aspect ratio from output metadata, default to 16:9
+  const aspectRatio = output.meta?.aspectRatio || '16:9';
+  // Convert "16:9" format to "16/9" for CSS
+  const cssAspectRatio = aspectRatio.replace(':', '/');
+
+  // Determine container classes based on layout context
+  const getContainerClasses = () => {
+    if (isPortrait) {
+      // Portrait: fixed height, auto width
+      return 'h-[400px] w-auto flex-shrink-0';
+    }
+    if (isFullWidth) {
+      // Single landscape video: max width with reasonable height
+      return 'w-full max-h-[500px]';
+    }
+    // Multiple landscape videos: fit within grid cell
+    return 'w-full max-h-[400px]';
+  };
 
   return (
-    <div className="w-auto max-w-full max-h-[375px]" style={{ aspectRatio: '9/16', opacity: 1 }}>
+    <div className={getContainerClasses()} style={{ aspectRatio: cssAspectRatio }}>
       <div
         className="flex relative group isolate h-full"
         onMouseEnter={() => setIsHovered(true)}
@@ -1218,33 +1622,120 @@ function OutputThumbnail({ output }: { output: GenerationOutput }) {
             )}
           </div>
         </div>
+        
+        {/* Top-right actions (heart, download, delete) */}
         <div
-          className={`pointer-events-none absolute inset-x-1.5 top-1.5 flex justify-between gap-1.5 md:opacity-0 transition-opacity duration-200 z-20 ${
-            isHovered ? 'opacity-100' : 'opacity-0'
+          className={`pointer-events-none absolute inset-x-1.5 top-1.5 flex justify-between gap-1.5 transition-opacity duration-200 z-20 ${
+            isHovered || isLiked ? 'opacity-100' : 'opacity-0'
           }`}
         >
-          <button
-            aria-label="Download"
-            className="relative inline-flex items-center justify-center whitespace-nowrap font-medium transition-colors duration-75 focus-ring rounded-md text-xs p-0 h-6 w-6 max-md:hidden shadow-sm pointer-events-auto backdrop-blur-md bg-white/90 hover:bg-gray-100/90"
-          >
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              width="24"
-              height="24"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              className="w-3 h-3"
+          <div className="flex gap-1.5">
+            <button
+              onClick={toggleHeart}
+              aria-label={isLiked ? "Remove from favorites" : "Add to favorites"}
+              className={`relative inline-flex items-center justify-center whitespace-nowrap font-medium transition-colors duration-75 focus-ring rounded-md text-xs p-0 h-6 w-6 shadow-sm pointer-events-auto backdrop-blur-md ${
+                isLiked 
+                  ? 'bg-pink-500 text-white hover:bg-pink-600' 
+                  : 'bg-white/90 hover:bg-pink-50 hover:text-pink-500'
+              }`}
             >
-              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-              <polyline points="7 10 12 15 17 10"></polyline>
-              <line x1="12" x2="12" y1="15" y2="3"></line>
-            </svg>
-          </button>
+              <svg 
+                xmlns="http://www.w3.org/2000/svg" 
+                width="14" 
+                height="14" 
+                viewBox="0 0 24 24" 
+                fill={isLiked ? "currentColor" : "none"}
+                stroke="currentColor" 
+                strokeWidth="2" 
+                strokeLinecap="round" 
+                strokeLinejoin="round"
+              >
+                <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path>
+              </svg>
+            </button>
+            <button
+              aria-label="Download"
+              className="relative inline-flex items-center justify-center whitespace-nowrap font-medium transition-colors duration-75 focus-ring rounded-md text-xs p-0 h-6 w-6 shadow-sm pointer-events-auto backdrop-blur-md bg-white/90 hover:bg-gray-100/90"
+            >
+              <svg
+                xmlns="http://www.w3.org/2000/svg"
+                width="24"
+                height="24"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className="w-3 h-3"
+              >
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                <polyline points="7 10 12 15 17 10"></polyline>
+                <line x1="12" x2="12" y1="15" y2="3"></line>
+              </svg>
+            </button>
+          </div>
+          {onDelete && (
+            <button
+              onClick={onDelete}
+              disabled={deleting}
+              aria-label="Delete"
+              className="relative inline-flex items-center justify-center whitespace-nowrap font-medium transition-colors duration-75 focus-ring rounded-md text-xs p-0 h-6 w-6 shadow-sm pointer-events-auto backdrop-blur-md bg-white/90 hover:bg-red-50 hover:text-red-600"
+            >
+              {deleting ? (
+                <svg className="animate-spin h-3 w-3" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
+                  <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                </svg>
+              ) : (
+                <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-3 h-3">
+                  <path d="M3 6h18"></path>
+                  <path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"></path>
+                  <path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"></path>
+                </svg>
+              )}
+            </button>
+          )}
         </div>
+
+        {/* Bottom action bar */}
+        {(onRecreate || onShowLogs) && (
+          <div
+            className={`absolute inset-x-0 bottom-0 flex items-center justify-center gap-2 p-2 bg-gradient-to-t from-black/70 to-transparent transition-opacity duration-200 z-20 rounded-b-lg ${
+              isHovered ? 'opacity-100' : 'opacity-0'
+            }`}
+          >
+            {onRecreate && (
+              <button
+                onClick={onRecreate}
+                className="inline-flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-md bg-white/90 hover:bg-white text-gray-800 font-medium shadow-sm backdrop-blur-sm transition-colors"
+              >
+                <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/>
+                  <path d="M3 3v5h5"/>
+                  <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/>
+                  <path d="M16 16h5v5"/>
+                </svg>
+                Recreate
+              </button>
+            )}
+            {onShowLogs && (
+              <button
+                onClick={onShowLogs}
+                className="inline-flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-md bg-white/20 hover:bg-white/30 text-white font-medium backdrop-blur-sm transition-colors"
+              >
+                <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+                  <polyline points="14 2 14 8 20 8"/>
+                  <line x1="16" y1="13" x2="8" y2="13"/>
+                  <line x1="16" y1="17" x2="8" y2="17"/>
+                  <polyline points="10 9 9 9 8 9"/>
+                </svg>
+                Logs
+              </button>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );
@@ -1548,12 +2039,33 @@ function PromptTextarea({
   );
 }
 
-function BlurPlaceholder({ loading, imageUrl }: { loading: boolean; imageUrl?: string | null }) {
+function BlurPlaceholder({ 
+  loading, 
+  imageUrl,
+  aspectRatio = '16:9',
+  isPortrait = false
+}: { 
+  loading: boolean; 
+  imageUrl?: string | null;
+  aspectRatio?: string;
+  isPortrait?: boolean;
+}) {
   const dataUrl = useBlurHashDataUrl(imageUrl);
+  // Convert "16:9" format to "16/9" for CSS
+  const cssAspectRatio = aspectRatio.replace(':', '/');
+  
+  // Match OutputThumbnail sizing logic
+  const getContainerClasses = () => {
+    if (isPortrait) {
+      return 'h-[400px] w-auto flex-shrink-0';
+    }
+    return 'w-full max-h-[500px]';
+  };
+
   return (
     <div
-      className="w-full rounded-lg border border-gray-200 bg-gray-50 flex items-center justify-center text-xs text-gray-400 overflow-hidden"
-      style={{ aspectRatio: '9/16', minHeight: 200 }}
+      className={`${getContainerClasses()} rounded-lg border border-gray-200 bg-gray-50 flex items-center justify-center text-xs text-gray-400 overflow-hidden`}
+      style={{ aspectRatio: cssAspectRatio }}
     >
       {dataUrl ? (
         <img src={dataUrl} alt="placeholder" className="w-full h-full object-cover" />

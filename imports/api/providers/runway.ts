@@ -170,24 +170,43 @@ export async function imageVariation(
 }
 
 /**
- * Convert aspect ratio string to pixel dimensions for Runway
+ * Convert aspect ratio string to Runway-accepted format
+ * Gen3 accepts: "1280:768", "768:1280"
+ * Gen4 accepts: "1280:720", "720:1280", "1104:832", "832:1104", "960:960", "1584:672"
  */
-function convertAspectRatioToPixels(aspectRatio: string): string {
-  const ratioMap: Record<string, string> = {
-    '16:9': '1280:720',
-    '9:16': '720:1280',
-    '1:1': '1024:1024',
-    '4:5': '1024:1280',
-    '21:9': '2520:1080',
+function convertAspectRatioForRunway(aspectRatio: string, model: string): string {
+  // Gen4 models use different ratio values
+  const isGen4 = model.startsWith('gen4');
+  
+  if (isGen4) {
+    const gen4RatioMap: Record<string, string> = {
+      '16:9': '1280:720',
+      '9:16': '720:1280',
+      '1:1': '960:960',
+      '4:5': '832:1104',
+      '21:9': '1584:672',
+    };
+    return gen4RatioMap[aspectRatio] || '1280:720';
+  }
+  
+  // Gen3 models
+  const gen3RatioMap: Record<string, string> = {
+    '16:9': '1280:768',
+    '9:16': '768:1280',
+    '1:1': '1280:768',   // Gen3 doesn't support 1:1, default to landscape
+    '4:5': '768:1280',   // Gen3 doesn't support 4:5, use portrait
+    '21:9': '1280:768',  // Gen3 doesn't support 21:9, use landscape
   };
-  return ratioMap[aspectRatio] || '1280:720';
+  return gen3RatioMap[aspectRatio] || '1280:768';
 }
 
 /**
- * Generate video from image using Runway Gen-3 Alpha
+ * Generate video from image(s) using Runway (Gen-3 Alpha or Gen-4 Turbo)
+ * Supports single image (first frame) or two images (first and last frame keyframes)
  */
 export async function imageToVideo(options: {
   imageUrl: string;
+  imageUrlLast?: string;  // Optional second image for end keyframe
   prompt?: string;
   duration?: number;
   aspectRatio?: string;
@@ -197,6 +216,7 @@ export async function imageToVideo(options: {
   const cfg = await getRunwayConfig();
   const {
     imageUrl,
+    imageUrlLast,
     prompt = '',
     duration = 5,
     aspectRatio = '16:9',
@@ -205,29 +225,43 @@ export async function imageToVideo(options: {
   } = options;
 
   console.log('[Runway imageToVideo] Starting video generation');
-  console.log('  imageUrl:', imageUrl);
+  console.log('  imageUrl (first):', imageUrl);
+  console.log('  imageUrlLast (last):', imageUrlLast || '(not provided)');
   console.log('  prompt:', prompt);
   console.log('  duration:', duration);
   console.log('  aspectRatio:', aspectRatio);
   console.log('  resolution:', resolution);
   console.log('  model:', model);
 
-  const pixelRatio = convertAspectRatioToPixels(aspectRatio);
-  console.log('  pixelRatio:', pixelRatio);
+  const runwayRatio = convertAspectRatioForRunway(aspectRatio, model);
+  console.log('  runwayRatio:', runwayRatio);
+
+  // Gen4 only supports single keyframe, Gen3 supports first + last keyframes
+  const isGen4 = model.startsWith('gen4');
+  
+  // Build promptImage array with first frame, and optionally last frame (Gen3 only)
+  const promptImage: Array<{ uri: string; position: 'first' | 'last' }> = [
+    { uri: imageUrl, position: 'first' },
+  ];
+  
+  if (imageUrlLast && !isGen4) {
+    // Only add second keyframe for Gen3 models
+    promptImage.push({ uri: imageUrlLast, position: 'last' });
+    console.log('  Using two keyframes (first + last)');
+  } else if (imageUrlLast && isGen4) {
+    console.log('  ⚠️ Gen4 does not support two keyframes - using first image only');
+  } else {
+    console.log('  Using single keyframe (first only)');
+  }
 
   // Step 1: Create the video generation task
   const createResponse = await makeRequest('/image_to_video', {
     method: 'POST',
     body: JSON.stringify({
       promptText: prompt,
-      promptImage: [
-        {
-          uri: imageUrl,
-          position: 'first',
-        },
-      ],
+      promptImage,
       model: model,
-      ratio: pixelRatio,
+      ratio: runwayRatio,
       duration: duration,
     }),
   });

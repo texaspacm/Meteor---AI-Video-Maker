@@ -1,6 +1,6 @@
 import { Mongo } from 'meteor/mongo';
 
-export type OutputKind = 'image' | 'video';
+export type OutputKind = 'image' | 'video' | 'text';
 
 export interface GenerationOutput {
   _id?: string;

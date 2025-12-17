@@ -1,15 +1,16 @@
 {
-  "runway": {
-    "apiKey": "your-runway-api-key-here"
+  "private": {
+    "OPENAI_API_KEY": "your-openai-api-key-here",
+    "RUNWAY_API_KEY": "your-runway-api-key-here",
+    "LUMA_API_KEY": "your-luma-api-key-here",
+    "GEMINI_API_KEY": "your-gemini-api-key-here",
+    "ELEVENLABS_API_KEY": "your-elevenlabs-api-key-here",
+    "UPLOADCARE_SECRET_KEY": "your-uploadcare-secret-key-here",
+    "CREATOMATE_API_KEY": "your-creatomate-api-key-here",
+    "RENDI_API_KEY": "your-rendi-api-key-here"
   },
-  "luma": {
-    "apiKey": "your-luma-api-key-here"
+  "public": {
+    "UPLOADCARE_PUBLIC_KEY": "your-uploadcare-public-key-here"
   },
-  "openai": {
-    "apiKey": "your-openai-api-key-here"
-  },
-  "gemini": {
-    "apiKey": "your-gemini-api-key-here"
-  }
+  "adminUserIds": []
 }
-

@@ -14,16 +14,30 @@ function parseDuration(duration: string | number | undefined): number {
 }
 
 export const nodeRunners: Record<string, any> = {
-  'prompt-builder': async (node: any, inputs: any) => {
+  'prompt-builder': async (node: any, inputs: any, context: any) => {
     const template: string = inputs.prompt || inputs.userPrompt || inputs.promptTemplate || node.config?.template || '';
+    let finalPrompt: string;
+    
     if (template && (inputs.prompt || inputs.userPrompt || inputs.promptTemplate)) {
-      return { prompt: String(template).trim() };
+      finalPrompt = String(template).trim();
+    } else {
+      let out = template;
+      for (const [k, v] of Object.entries(inputs)) {
+        out = out.replace(new RegExp(`{{${k}}}`, 'g'), String(v ?? ''));
+      }
+      finalPrompt = out.trim();
     }
-    let out = template;
-    for (const [k, v] of Object.entries(inputs)) {
-      out = out.replace(new RegExp(`{{${k}}}`, 'g'), String(v ?? ''));
+
+    // Record the built prompt as a text output
+    if (context?.recordOutput) {
+      await context.recordOutput('text', finalPrompt, {
+        type: 'built-prompt',
+        template: node.config?.template,
+        inputs: Object.keys(inputs),
+      });
     }
-    return { prompt: out.trim() };
+
+    return { prompt: finalPrompt };
   },
 
   'image-gen': async (node: any, inputs: any, context: any) => {
@@ -192,6 +206,7 @@ export const nodeRunners: Record<string, any> = {
         console.log('  → Calling Runway imageToVideo API...');
         result = await runwayImageToVideo({
           imageUrl,
+          imageUrlLast: imageUrl2,  // Optional second keyframe image
           prompt: prompt || '',
           duration: durationSeconds,
           aspectRatio,
@@ -576,6 +591,14 @@ export const nodeRunners: Record<string, any> = {
         inputChars: (finalPrompt || '').length,
         inputTokens: result.metadata?.usage?.promptTokenCount,
         outputTokens: result.metadata?.usage?.candidatesTokenCount,
+      });
+
+      // Record the generated text/prompt as an output
+      await context.recordOutput('text', analysisText, {
+        type: 'generated-prompt',
+        model,
+        inputPrompt: finalPrompt,
+        systemPrompt: finalSystemPrompt,
       });
 
       console.log('  ✅ Image analysis:', analysisText.substring(0, 100) + '...');
