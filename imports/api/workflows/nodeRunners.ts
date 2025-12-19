@@ -238,6 +238,9 @@ export const nodeRunners: Record<string, any> = {
       await context.recordOutput('video', result.url, {
         provider,
         thumbnailUrl: result.thumbnailUrl,
+        // Store input image URLs for recreate functionality
+        imageUrl,
+        imageUrl2: imageUrl2 || undefined,
         ...result.metadata,
       });
 
@@ -307,6 +310,9 @@ export const nodeRunners: Record<string, any> = {
       await context.recordOutput('video', result.url, {
         provider,
         thumbnailUrl: result.thumbnailUrl,
+        // Store input image URLs for recreate functionality
+        image1Url,
+        image2Url,
         ...result.metadata,
       });
 

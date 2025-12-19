@@ -2,6 +2,7 @@ import { Meteor } from 'meteor/meteor';
 import { Outputs } from './collections/Outputs';
 import { Runs } from './collections/Runs';
 import { Providers } from './collections/Providers';
+import { CustomWorkflows } from './collections/CustomWorkflows';
 import { isAdmin } from './security';
 
 Meteor.publish('runs.byWorkflow', function (workflowId: string) {
@@ -61,5 +62,27 @@ Meteor.publish('usage.byRuns', function (runIds: string[]) {
   const { Usage } = require('./collections/Usage');
   return Usage.find({
     runId: { $in: runIds },
+  });
+});
+
+// Custom Workflows publications
+Meteor.publish('customWorkflows.all', function () {
+  // Return public workflows and user's own workflows
+  return CustomWorkflows.find({
+    $or: [
+      { isPublic: true },
+      { createdBy: this.userId },
+    ],
+  }, {
+    sort: { updatedAt: -1 },
+  });
+});
+
+Meteor.publish('customWorkflows.byId', function (workflowId: string) {
+  return CustomWorkflows.find({
+    $or: [
+      { _id: workflowId },
+      { id: workflowId },
+    ],
   });
 });

@@ -189,15 +189,35 @@ type CropModalProps = {
   onClose: () => void;
   onApply: (payload: { crop: { x: number; y: number; width: number; height: number } | null; croppedUrl: string | null; thumbUrl: string | null }) => void;
   thumbnailWidth: number;
+  initialCrop?: { x: number; y: number; width: number; height: number } | null;
 };
 
-function CropModal({ open, aspectRatio, sourceUrl, width, cdnBase, onClose, onApply, thumbnailWidth }: CropModalProps) {
+function CropModal({ open, aspectRatio, sourceUrl, width, cdnBase, onClose, onApply, thumbnailWidth, initialCrop }: CropModalProps) {
   const [draftCrop, setDraftCrop] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [draftZoom, setDraftZoom] = useState(1);
   const [areaPx, setAreaPx] = useState<{ x: number; y: number; width: number; height: number } | null>(null);
   const [natural, setNatural] = useState<{ width: number | null; height: number | null }>({ width: null, height: null });
-
-  useEffect(() => { if (!open) { setDraftCrop({ x: 0, y: 0 }); setDraftZoom(1); setAreaPx(null); setNatural({ width: null, height: null }); } }, [open]);
+  
+  // Track sourceUrl to detect when we need to reset
+  const prevSourceUrlRef = React.useRef(sourceUrl);
+  
+  // Reset state only when sourceUrl changes (not just when modal closes)
+  useEffect(() => {
+    if (prevSourceUrlRef.current !== sourceUrl) {
+      prevSourceUrlRef.current = sourceUrl;
+      setDraftCrop({ x: 0, y: 0 }); 
+      setDraftZoom(1); 
+      setAreaPx(null); 
+      setNatural({ width: null, height: null }); 
+    }
+  }, [sourceUrl]);
+  
+  // Initialize areaPx from initialCrop when modal opens (if we have one and haven't set it yet)
+  useEffect(() => {
+    if (open && initialCrop && isValidAreaPx(initialCrop) && !areaPx) {
+      setAreaPx(initialCrop);
+    }
+  }, [open, initialCrop, areaPx]);
 
   const cropperImage = useMemo(() => {
     const base = getUploadcareBase(sourceUrl, cdnBase);
@@ -209,10 +229,13 @@ function CropModal({ open, aspectRatio, sourceUrl, width, cdnBase, onClose, onAp
     if (Number.isFinite(nw) && Number.isFinite(nh)) {
       const nat = { width: nw, height: nh };
       setNatural(nat);
-      const seeded = computeDefaultCropArea(nat, aspectRatio);
-      if (seeded) setAreaPx(seeded);
+      // Only compute default crop if we don't have one already (e.g., from initialCrop)
+      if (!areaPx) {
+        const seeded = computeDefaultCropArea(nat, aspectRatio);
+        if (seeded) setAreaPx(seeded);
+      }
     }
-  }, [aspectRatio]);
+  }, [aspectRatio, areaPx]);
 
   const onApplyClick = () => {
     const croppedUrl = buildUploadcareCropUrl(sourceUrl, areaPx, natural, width, cdnBase);
@@ -375,6 +398,28 @@ export default function MultiFrameUploadcareCropper({
     }
   }, [aspectRatio, width, height, cdnBase]);
 
+  // Ensure cards array has enough elements when safeFrames changes
+  useEffect(() => {
+    setCards((prev) => {
+      if (prev.length >= safeFrames) return prev;
+      // Need to grow the array
+      const emptyCard: FrameState = {
+        src: "",
+        previewUrl: "",
+        croppedUrl: null,
+        thumbUrl: null,
+        crop: null,
+        lqipUrl: null,
+        loading: false,
+      };
+      const newCards = [...prev];
+      while (newCards.length < safeFrames) {
+        newCards.push({ ...emptyCard });
+      }
+      return newCards;
+    });
+  }, [safeFrames]);
+
   const [openIndex, setOpenIndex] = useState<number | null>(null);
 
   const emit = useCallback((next: FrameState[], currentAspect: RatioLabel) => {
@@ -518,6 +563,7 @@ export default function MultiFrameUploadcareCropper({
                 thumbnailWidth={thumbnailWidth}
                 onClose={() => setOpenIndex(null)}
                 onApply={(res) => onApplyFromModal(i, res)}
+                initialCrop={card.crop}
               />
             </div>
           );
