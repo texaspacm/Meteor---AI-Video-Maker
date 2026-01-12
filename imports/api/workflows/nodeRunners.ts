@@ -623,9 +623,11 @@ export const nodeRunners: Record<string, any> = {
     console.log('  node.config:', node.config);
 
     const { imageUrl, prompt, systemPrompt } = inputs;
+    // Use gemini-2.5-flash-image (Nano Banana) for image generation
+    // See: https://ai.google.dev/gemini-api/docs/nanobanana
     const model = node.config?.model || 'gemini-2.5-flash-image';
-    const temperature = node.config?.temperature || 0.7;
-    const maxTokens = node.config?.maxTokens || 300;
+    const temperature = node.config?.temperature || 1;
+    const maxTokens = node.config?.maxTokens || 8192;
 
     if (!imageUrl) {
       throw new Error('gemini-image-fill requires an imageUrl input');
@@ -634,14 +636,15 @@ export const nodeRunners: Record<string, any> = {
     const finalPrompt =
       prompt ||
       node.config?.prompt ||
-      'Fill this closet with clothes, shoes, and accessories in a tasteful, magazine-ready style.';
+      'Edit this image to look more polished and professional.';
     const finalSystemPrompt =
       systemPrompt ||
       node.config?.systemPrompt ||
-      'You are an expert visual editor for interior design magazines.';
+      'You are an expert image editor. Follow instructions precisely to edit the provided image.';
 
     try {
       console.log('  → Calling Gemini imageGenerate...');
+      console.log('    model:', model);
       console.log('    finalPrompt:', finalPrompt);
       console.log('    finalSystemPrompt:', finalSystemPrompt);
 
@@ -654,7 +657,12 @@ export const nodeRunners: Record<string, any> = {
         temperature,
       });
 
+      // If we get here, an image was successfully generated
+      // (geminiImageGenerate throws an error if no image data is returned)
       const filledImageUrl = result.metadata?.dataUrl || result.url;
+
+      console.log('  ✅ Gemini successfully generated a new image');
+      console.log('  → Output URL type:', filledImageUrl?.startsWith('data:') ? 'data URL' : 'external URL');
 
       await context.recordUsage({
         runId: context.runId,
@@ -664,14 +672,23 @@ export const nodeRunners: Record<string, any> = {
         model,
         endpoint: 'geminiImageGenerate',
         inputChars: (finalPrompt || '').length,
-        inputTokens: result.metadata?.usage?.promptTokenCount,
-        outputTokens: result.metadata?.usage?.candidatesTokenCount,
+        inputTokens: result.metadata?.usage?.promptTokenCount || result.metadata?.promptTokens,
+        outputTokens: result.metadata?.usage?.candidatesTokenCount || result.metadata?.candidatesTokens,
       });
 
-      console.log('  ✅ Gemini filled image generated');
+      // Record the generated image as output
+      await context.recordOutput('image', filledImageUrl, {
+        provider: 'gemini',
+        model,
+        prompt: finalPrompt,
+        sourceImageUrl: imageUrl,
+        responseText: result.metadata?.responseText,
+      });
+
       return { imageUrl: filledImageUrl, dataUrl: filledImageUrl };
     } catch (error: any) {
-      throw new Error(`Gemini image fill failed: ${error.message}`);
+      console.error('  ❌ Gemini image fill failed:', error.message);
+      throw new Error(`Gemini image generation failed: ${error.message}`);
     }
   },
 };

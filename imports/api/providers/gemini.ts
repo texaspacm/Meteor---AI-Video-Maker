@@ -231,6 +231,8 @@ export async function geminiVision(
 
 /**
  * Image-to-image generation with Gemini (returns a new image)
+ * Uses gemini-2.5-flash-image (Nano Banana) for native image generation
+ * See: https://ai.google.dev/gemini-api/docs/nanobanana
  */
 export async function geminiImageGenerate(
   options: GeminiImageGenerateOptions
@@ -240,9 +242,11 @@ export async function geminiImageGenerate(
     imageUrl,
     prompt,
     systemPrompt,
+    // Use gemini-2.5-flash-image (Nano Banana) for image generation
+    // Alternative: gemini-3-pro-image-preview (Nano Banana Pro) for higher quality
     model = 'gemini-2.5-flash-image',
-    maxTokens = 300,
-    temperature = 0.7,
+    maxTokens = 8192,
+    temperature = 1,
   } = options;
 
   console.log('[Gemini] imageGenerate starting');
@@ -269,8 +273,8 @@ export async function geminiImageGenerate(
     }
 
     const contentType = imageResponse.headers.get('content-type');
-    if (contentType) {
-      mimeType = contentType;
+    if (contentType && contentType.startsWith('image/')) {
+      mimeType = contentType.split(';')[0]; // Remove charset if present
     }
 
     const arrayBuffer = await imageResponse.arrayBuffer();
@@ -281,46 +285,126 @@ export async function geminiImageGenerate(
     throw new Error(`Failed to fetch image for Gemini: ${error.message}`);
   }
 
-  // Build parts with system prompt if provided
+  // Build the prompt for image editing
   const textContent = systemPrompt
-    ? `System: ${systemPrompt}\\n\\nUser: ${prompt}`
+    ? `${systemPrompt}\n\n${prompt}`
     : prompt;
 
+  // For image generation, put the image first, then the text instruction
   const parts: any[] = [
-    { text: textContent },
     {
       inline_data: {
         mime_type: mimeType,
         data: imageData,
       },
     },
+    { text: textContent },
   ];
 
-  const response = await makeRequest(`models/${model}:generateContent`, {
+  // Use v1beta endpoint for image generation capabilities
+  const apiKey = cfg.apiKey;
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+
+  console.log('[Gemini] Making image generation request to v1beta API...');
+
+  const requestBody = {
     contents: [{ parts }],
     generationConfig: {
       maxOutputTokens: maxTokens,
       temperature,
+      // This is the key setting for image output!
+      responseModalities: ['TEXT', 'IMAGE'],
     },
+  };
+
+  console.log('[Gemini API] POST', url.replace(apiKey, '***'));
+  
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(requestBody),
   });
 
-  const imagePart = response.candidates?.[0]?.content?.parts?.find((p: any) => p?.inline_data?.data);
-  const base64Image = imagePart?.inline_data?.data || '';
-  const imageMime = imagePart?.inline_data?.mime_type || 'image/png';
+  if (!response.ok) {
+    const errorData = await response.json().catch(() => ({}));
+    console.error('[Gemini API] Error:', response.status, errorData);
+    throw new Error(`Gemini API error: ${response.status} - ${errorData.error?.message || response.statusText}`);
+  }
+
+  const data = await response.json();
+
+  // Look for image data in the response parts
+  // Gemini can return either inline_data or inlineData format
+  const responseParts = data.candidates?.[0]?.content?.parts || [];
+  console.log('[Gemini] Response parts count:', responseParts.length);
+  console.log('[Gemini] Response part types:', responseParts.map((p: any) => Object.keys(p)));
+
+  const imagePart = responseParts.find((p: any) => 
+    p?.inline_data?.data || p?.inlineData?.data
+  );
+  
+  const base64Image = imagePart?.inline_data?.data || imagePart?.inlineData?.data || '';
+  const imageMime = imagePart?.inline_data?.mime_type || imagePart?.inlineData?.mimeType || 'image/png';
   const dataUrl = base64Image ? `data:${imageMime};base64,${base64Image}` : '';
 
-  console.log('[Gemini] imageGenerate result: got image data?', !!base64Image);
+  // Also get any text response
+  const textPart = responseParts.find((p: any) => p?.text);
+  const responseText = textPart?.text || '';
+
+  console.log('[Gemini] imageGenerate result:');
+  console.log('  - got image data?', !!base64Image, base64Image ? `(${base64Image.length} chars)` : '');
+  console.log('  - got text response?', !!responseText, responseText ? responseText.substring(0, 100) : '');
+
+  if (!base64Image) {
+    console.log('[Gemini] Full response structure:', JSON.stringify(data, null, 2).substring(0, 2000));
+    
+    // Check for specific error conditions
+    const finishReason = data.candidates?.[0]?.finishReason;
+    const safetyRatings = data.candidates?.[0]?.safetyRatings;
+    const blockReason = data.promptFeedback?.blockReason;
+    
+    let errorMessage = 'Gemini did not return an image. ';
+    
+    if (blockReason) {
+      errorMessage += `Prompt was blocked: ${blockReason}. `;
+    }
+    
+    if (finishReason === 'SAFETY') {
+      errorMessage += 'Content was filtered for safety reasons. ';
+    } else if (finishReason === 'RECITATION') {
+      errorMessage += 'Content was blocked due to recitation policy. ';
+    } else if (finishReason && finishReason !== 'STOP') {
+      errorMessage += `Finish reason: ${finishReason}. `;
+    }
+    
+    // Check if there's a text response that might explain why
+    if (responseText) {
+      errorMessage += `Model response: "${responseText.substring(0, 200)}"`;
+    } else {
+      errorMessage += 'The model gemini-2.5-flash-image may not support image output for this request, or your API key may not have access to this feature.';
+    }
+    
+    // Throw an error so the run is marked as failed
+    const error: ProviderError = new Error(errorMessage) as ProviderError;
+    error.provider = 'gemini';
+    error.statusCode = 422; // Unprocessable - request was valid but couldn't generate image
+    throw error;
+  }
 
   return {
-    url: dataUrl || imageUrl, // fallback to original if something went wrong
+    url: dataUrl,
     metadata: {
       model,
-      usage: response.usageMetadata,
-      promptTokens: response.usageMetadata?.promptTokenCount,
-      candidatesTokens: response.usageMetadata?.candidatesTokenCount,
+      usage: data.usageMetadata,
+      promptTokens: data.usageMetadata?.promptTokenCount,
+      candidatesTokens: data.usageMetadata?.candidatesTokenCount,
       imageMime,
       dataUrl,
-      ...response,
+      responseText,
+      imageGenerated: true,
+      ...data,
     },
   };
 }

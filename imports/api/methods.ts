@@ -6,6 +6,7 @@ import { CustomWorkflows, CustomWorkflowDefinition } from './collections/CustomW
 import { isDuplicateRequest } from './workflows/runGuards';
 import { recordUsage } from './usage/usageRecorder';
 import { nodeRunners } from './workflows/nodeRunners';
+import { resetSystemWorkflow } from './workflows/seedWorkflows';
 
 Meteor.methods({
   async 'workflows.run'(workflowId: string, input: any, requestId?: string, parentRunId?: string | null) {
@@ -115,8 +116,18 @@ Meteor.methods({
       throw new Meteor.Error('not-authorized', 'Not authorized to delete this workflow');
     }
 
+    // Prevent deletion of system workflows
+    if (workflow.isSystemWorkflow) {
+      throw new Meteor.Error('not-allowed', 'Cannot delete system workflows. Use reset instead.');
+    }
+
     await CustomWorkflows.removeAsync({ _id: workflow._id });
     return true;
+  },
+
+  async 'customWorkflows.reset'(workflowId: string) {
+    // Reset a system workflow to its default definition from code
+    return await resetSystemWorkflow(workflowId);
   },
 
   async 'customWorkflows.runDirect'(

@@ -1,9 +1,9 @@
 import { Meteor } from 'meteor/meteor';
 import { Runs } from '../collections/Runs';
 import { Outputs } from '../collections/Outputs';
+import { CustomWorkflows } from '../collections/CustomWorkflows';
 import { recordUsage } from '../usage/usageRecorder';
 import { nodeRunners } from './nodeRunners';
-import { workflowsById } from './definitions';
 
 interface RunContext {
   runId: string;
@@ -42,8 +42,9 @@ export async function runWorkflow(
   console.log('  runId:', context.runId);
   console.log('  initialInput:', initialInput);
   
-  const workflow = workflowsById[workflowId];
-  if (!workflow) throw new Meteor.Error('not-found', 'Unknown workflow');
+  // Look up workflow from MongoDB (single source of truth)
+  const workflow = await CustomWorkflows.findOneAsync({ id: workflowId });
+  if (!workflow) throw new Meteor.Error('not-found', `Unknown workflow: ${workflowId}`);
 
   const totalNodes = workflow.nodes?.length || 0;
   console.log('  totalNodes:', totalNodes);

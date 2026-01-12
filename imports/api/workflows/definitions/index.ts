@@ -6,6 +6,7 @@ import { closetStageAndAnimate } from './closetStageAndAnimate';
 import { smartRealEstateVideo } from './smartRealEstateVideo';
 import { geminiRealEstateVideo } from './geminiRealEstateVideo';
 import { fillTheCloset } from './fillTheCloset';
+import { geminiImageEdit } from './geminiImageEdit';
 
 export const workflowsById: Record<string, any> = {
   [realEstateImageToVideo.id]: realEstateImageToVideo,
@@ -16,4 +17,5 @@ export const workflowsById: Record<string, any> = {
   [smartRealEstateVideo.id]: smartRealEstateVideo,
   [geminiRealEstateVideo.id]: geminiRealEstateVideo,
   [fillTheCloset.id]: fillTheCloset,
+  [geminiImageEdit.id]: geminiImageEdit,
 };

@@ -1,21 +1,15 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useState, useCallback, useEffect } from 'react';
 import { Meteor } from 'meteor/meteor';
 import { useSubscribe, useFind } from 'meteor/react-meteor-data';
 import MultiFrameUploadcareCropper, {
   RatioLabel,
   MultiFrameOutput,
 } from '../components/UploadcareImageCropper';
-import { realEstateImageToVideo } from '/imports/api/workflows/definitions/realEstateImageToVideo';
-import { realEstateImageToVideoRunway } from '/imports/api/workflows/definitions/realEstateImageToVideoRunway';
-import { realEstateImageToVideoRunwayGen4 } from '/imports/api/workflows/definitions/realEstateImageToVideoRunwayGen4';
-import { imageToAngles } from '/imports/api/workflows/definitions/imageToAngles';
-import { closetStageAndAnimate } from '/imports/api/workflows/definitions/closetStageAndAnimate';
-import { smartRealEstateVideo } from '/imports/api/workflows/definitions/smartRealEstateVideo';
-import { geminiRealEstateVideo } from '/imports/api/workflows/definitions/geminiRealEstateVideo';
-import { fillTheCloset } from '/imports/api/workflows/definitions/fillTheCloset';
+import PhotoSelectorModal, { PhotoSelectorResult } from '../components/PhotoSelectorModal';
 import { Runs, Run } from '/imports/api/collections/Runs';
 import { Outputs, GenerationOutput } from '/imports/api/collections/Outputs';
 import { Usage, UsageRecord } from '/imports/api/collections/Usage';
+import { CustomWorkflows, CustomWorkflowDefinition } from '/imports/api/collections/CustomWorkflows';
 const Icon = {
   Search: (props: any) => (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" {...props}>
@@ -60,7 +54,6 @@ const Icon = {
   ),
 };
 
-const workflows = [realEstateImageToVideo, realEstateImageToVideoRunway, realEstateImageToVideoRunwayGen4, imageToAngles, closetStageAndAnimate, smartRealEstateVideo, geminiRealEstateVideo, fillTheCloset];
 const createRequestId = () =>
   `req_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
 
@@ -191,6 +184,10 @@ function parseAspect(aspect: string): number {
 }
 
 export const WorkflowRunner: React.FC = () => {
+  // Subscribe to workflows from MongoDB (single source of truth)
+  const workflowsLoading = useSubscribe('customWorkflows.all');
+  const workflows = useFind(() => CustomWorkflows.find({}, { sort: { 'meta.label': 1 } }), []);
+
   const [workflowId, setWorkflowId] = useState<string>('');
   const [imagePreview, setImagePreview] = useState<string | null>(null);
   const [primaryImages, setPrimaryImages] = useState<string[]>([]);
@@ -199,6 +196,8 @@ export const WorkflowRunner: React.FC = () => {
   const [lastResult, setLastResult] = useState<any>(null);
   const [lastRunId, setLastRunId] = useState<string | null>(null);
   const [cropperOpen, setCropperOpen] = useState(false);
+  const [photoSelectorOpen, setPhotoSelectorOpen] = useState(false);
+  const [photoSelectorFrameIndex, setPhotoSelectorFrameIndex] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [pendingPrefill, setPendingPrefill] = useState<PrefillState | null>(null);
@@ -206,8 +205,15 @@ export const WorkflowRunner: React.FC = () => {
 
   const workflow = useMemo(
     () => workflowId ? workflows.find(w => w.id === workflowId) : null,
-    [workflowId]
+    [workflowId, workflows]
   );
+
+  // Auto-select first workflow when workflows load
+  useEffect(() => {
+    if (!workflowId && workflows.length > 0) {
+      setWorkflowId(workflows[0].id);
+    }
+  }, [workflows, workflowId]);
 
   // Track whether we just applied a prefill to avoid resetting on the next effect run
   const justAppliedPrefillRef = React.useRef(false);
@@ -319,6 +325,41 @@ export const WorkflowRunner: React.FC = () => {
     setPrimaryImages(urls);
     setImagePreview(urls[0] || null);
     console.log('  → Set primaryImages state with', urls.length, 'URL(s)');
+  }, []);
+
+  // Handler for photo selector - when user selects and crops a photo
+  const onPhotoSelect = useCallback((result: PhotoSelectorResult) => {
+    console.log('📸 onPhotoSelect - Photo selected from DAM:');
+    console.log('  sourceUrl:', result.sourceUrl);
+    console.log('  croppedUrl:', result.croppedUrl);
+    console.log('  thumbUrl:', result.thumbUrl);
+    console.log('  frameIndex:', photoSelectorFrameIndex);
+    
+    setPrimaryImages(prev => {
+      const next = [...prev];
+      // Ensure array has enough slots
+      while (next.length <= photoSelectorFrameIndex) {
+        next.push('');
+      }
+      // Use cropped URL if available, otherwise thumbnail
+      next[photoSelectorFrameIndex] = result.croppedUrl || result.thumbUrl || result.sourceUrl;
+      console.log('  → Updated primaryImages:', next);
+      return next;
+    });
+    
+    // Update preview with the first available image
+    setImagePreview(prev => {
+      if (photoSelectorFrameIndex === 0) {
+        return result.croppedUrl || result.thumbUrl || result.sourceUrl;
+      }
+      return prev;
+    });
+  }, [photoSelectorFrameIndex]);
+
+  // Open photo selector for a specific frame
+  const openPhotoSelector = useCallback((frameIndex: number) => {
+    setPhotoSelectorFrameIndex(frameIndex);
+    setPhotoSelectorOpen(true);
   }, []);
 
   const onChangeField = (name: string, value: string) => {
@@ -484,11 +525,36 @@ export const WorkflowRunner: React.FC = () => {
     setRecreateParentRunId(sourceRun.parentRunId || sourceRun.runId);
     setWorkflowId(sourceRun.workflowId);
     setImagePreview(primaryImagesFromRun[0] || null);
+    
+    // Scroll to composer after state updates
+    setTimeout(() => {
+      window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' });
+    }, 100);
+  };
+
+  // Handler for using an output asset as input for a new fresh run
+  const handleUseOutputAsInput = (url: string, kind: 'video' | 'image') => {
+    console.log('[WorkflowRunner] Using output as input:', { url: url.substring(0, 80), kind });
+    
+    // Clear the form for a fresh run
+    setFormValues({});
+    setRecreateParentRunId(null);
+    setError(null);
+    
+    // Set the output as the primary image
+    setPrimaryImages([url]);
+    setImagePreview(url);
+    
+    // If no workflow is selected, leave it as-is so user can choose
+    // The composer will show the image and let them pick a workflow
+    
+    // Scroll to bottom where the composer is
+    window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' });
   };
 
   return (
     <div className="relative flex min-h-screen bg-white text-slate-900 w-full">
-      <main className="mt-4 pb-[380px] px-6 w-full max-w-[1500px] mx-auto space-y-8">
+      <main className="mt-4 pb-[380px] px-6 w-full max-w-[1500px] mx-auto space-y-8 overflow-x-hidden">
         <div className="space-y-3">
           <button
             onClick={() => setFiltersOpen(!filtersOpen)}
@@ -516,7 +582,7 @@ export const WorkflowRunner: React.FC = () => {
               className="bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm min-w-[220px] text-slate-900"
             >
               {workflows.map(w => (
-                <option key={w.id} value={w.id}>
+                <option key={w._id || w.id} value={w.id}>
                   {w.meta?.label || w.id}
                 </option>
               ))}
@@ -551,7 +617,7 @@ export const WorkflowRunner: React.FC = () => {
           </div>
         )}
 
-        <RecentRuns runs={runs} runsSubReady={runsSubReady} onRecreate={handleRecreateFromRun} />
+        <RecentRuns runs={runs} runsSubReady={runsSubReady} workflows={workflows} onRecreate={handleRecreateFromRun} onUseAsInput={handleUseOutputAsInput} />
 
         {lastResult && (
           <pre className="text-xs bg-white border border-slate-200 rounded-lg p-3 overflow-x-auto text-slate-800">
@@ -572,10 +638,20 @@ export const WorkflowRunner: React.FC = () => {
           primaryImages={primaryImages}
           imagePreview={imagePreview}
           openCropper={() => setCropperOpen(true)}
+          openPhotoSelector={openPhotoSelector}
           run={run}
           running={running}
           activeRun={activeRun}
           aspectOptions={aspectOptions}
+          onRemoveImage={(idx) => {
+            setPrimaryImages(prev => {
+              const next = [...prev];
+              next.splice(idx, 1);
+              const first = next.find(Boolean) || null;
+              setImagePreview(first);
+              return next;
+            });
+          }}
         />
       </ChatDock>
 
@@ -613,6 +689,17 @@ export const WorkflowRunner: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {/* Photo Selector Modal - Algolia-powered image search */}
+      <PhotoSelectorModal
+        open={photoSelectorOpen}
+        onClose={() => setPhotoSelectorOpen(false)}
+        onSelect={onPhotoSelect}
+        aspectRatio={currentAspectRatio}
+        cdnBase="https://cdn.lineups.io/"
+        cropWidth={1280}
+        thumbnailWidth={320}
+      />
     </div>
   );
 };
@@ -632,7 +719,7 @@ function SearchBar() {
   );
 }
 
-function RecentRuns({ runs, runsSubReady, onRecreate }: { runs: Run[]; runsSubReady: boolean; onRecreate: (run: Run, outputs?: GenerationOutput[]) => void }) {
+function RecentRuns({ runs, runsSubReady, workflows, onRecreate, onUseAsInput }: { runs: Run[]; runsSubReady: boolean; workflows: CustomWorkflowDefinition[]; onRecreate: (run: Run, outputs?: GenerationOutput[]) => void; onUseAsInput?: (url: string, kind: 'video' | 'image') => void }) {
   const groupedByParent = useMemo(() => {
     const map: Record<string, Run[]> = {};
     runs.forEach(run => {
@@ -703,7 +790,7 @@ function RecentRuns({ runs, runsSubReady, onRecreate }: { runs: Run[]; runsSubRe
           <p className="text-md font-medium text-gray-600 mb-4.5">{date}</p>
           <div className="space-y-4">
             {dateRuns.map(row => (
-              <RunCard key={row.primary._id || row.primary.runId} run={row.primary} runGroup={row.group} onRecreate={onRecreate} />
+              <RunCard key={row.primary._id || row.primary.runId} run={row.primary} runGroup={row.group} workflows={workflows} onRecreate={onRecreate} onUseAsInput={onUseAsInput} />
             ))}
           </div>
         </div>
@@ -712,7 +799,7 @@ function RecentRuns({ runs, runsSubReady, onRecreate }: { runs: Run[]; runsSubRe
   );
 }
 
-function RunCard({ run, runGroup, onRecreate }: { run: Run; runGroup: Run[]; onRecreate: (run: Run, outputs?: GenerationOutput[]) => void }) {
+function RunCard({ run, runGroup, workflows, onRecreate, onUseAsInput }: { run: Run; runGroup: Run[]; workflows: CustomWorkflowDefinition[]; onRecreate: (run: Run, outputs?: GenerationOutput[]) => void; onUseAsInput?: (url: string, kind: 'video' | 'image') => void }) {
   const groupRunIds = React.useMemo(() => {
     const ids = (runGroup && runGroup.length ? runGroup : [run]).map(r => r.runId);
     return Array.from(new Set(ids));
@@ -738,10 +825,12 @@ function RunCard({ run, runGroup, onRecreate }: { run: Run; runGroup: Run[]; onR
     [groupRunIds.join(',')]
   );
 
-  const videoOutputs = outputs.filter(o => o.kind === 'video');
+  // Show both video and image outputs (not just videos)
+  const mediaOutputs = outputs.filter(o => o.kind === 'video' || o.kind === 'image');
   const workflow = workflows.find(w => w.id === run.workflowId);
   const [deleting, setDeleting] = React.useState(false);
   const [logsModalOpen, setLogsModalOpen] = React.useState(false);
+  const [previewImageUrl, setPreviewImageUrl] = React.useState<string | null>(null);
 
   const handleDelete = () => {
     if (confirm('Are you sure you want to delete this run?')) {
@@ -778,11 +867,11 @@ function RunCard({ run, runGroup, onRecreate }: { run: Run; runGroup: Run[]; onR
   };
 
   // Get metadata from first output
-  const firstOutput = videoOutputs[0];
+  const firstOutput = mediaOutputs[0];
   const metadata = firstOutput?.meta || {};
 
-  // Determine if videos are portrait orientation
-  const isPortrait = videoOutputs.some(o => {
+  // Determine if outputs are portrait orientation
+  const isPortrait = mediaOutputs.some(o => {
     const ar = o.meta?.aspectRatio || '16:9';
     const [w, h] = ar.split(':').map(Number);
     return h > w; // Portrait if height > width
@@ -790,41 +879,33 @@ function RunCard({ run, runGroup, onRecreate }: { run: Run; runGroup: Run[]; onR
 
   // Build grid classes based on video count and orientation
   const getGridClasses = () => {
-    const count = videoOutputs.length;
-    
     if (isPortrait) {
       // Portrait videos: horizontal row, fit as many as needed
       return 'flex flex-row gap-2 justify-start items-start';
     }
     
-    // Landscape videos: smart grid based on count
-    switch (count) {
-      case 1:
-        return 'grid grid-cols-1 gap-2'; // Full width
-      case 2:
-        return 'grid grid-cols-2 gap-2'; // 50/50 split
-      case 3:
-        return 'grid grid-cols-2 gap-2'; // 2 on top, 1 bottom (spans handled in render)
-      default:
-        return 'grid grid-cols-2 gap-2'; // 2x2 grid for 4+
-    }
+    // Landscape videos: always 2 columns so videos are 50% width
+    // This prevents layout shift when the 2nd video comes in
+    return 'grid grid-cols-2 gap-2';
   };
 
   return (
-    <div className="mt-2.5 flex gap-3 items-start">
-      {/* Video outputs with inline actions */}
-      <div className={`flex-1 ${getGridClasses()}`}>
-        {videoOutputs.length > 0 ? (
-          videoOutputs.map((output, idx) => (
+    <div className="mt-2.5 flex gap-3 items-start overflow-hidden">
+      {/* Media outputs (video and image) with inline actions */}
+      <div className={`flex-1 min-w-0 ${getGridClasses()}`}>
+        {mediaOutputs.length > 0 ? (
+          mediaOutputs.map((output, idx) => (
             <OutputThumbnail 
               key={output._id || idx} 
               output={output} 
-              isFullWidth={!isPortrait && videoOutputs.length === 1}
+              isFullWidth={!isPortrait && mediaOutputs.length === 1}
               isPortrait={isPortrait}
               onRecreate={handleRecreate}
               onShowLogs={() => setLogsModalOpen(true)}
               onDelete={handleDelete}
+              onUseAsInput={onUseAsInput}
               deleting={deleting}
+              workflowLabel={shortLabel}
             />
           ))
         ) : (
@@ -864,31 +945,48 @@ function RunCard({ run, runGroup, onRecreate }: { run: Run; runGroup: Run[]; onR
         {run.input && (run.input.imageUrl || run.input.image1Url) && (
           <div className="flex gap-1 mt-1">
             {run.input.imageUrl && (
-              <div className="w-6 h-6 rounded border border-gray-200 bg-gray-100 overflow-hidden">
+              <button 
+                type="button"
+                onClick={() => setPreviewImageUrl(run.input.imageUrl)}
+                className="w-6 h-6 rounded border border-gray-200 bg-gray-100 overflow-hidden hover:ring-2 hover:ring-indigo-400 hover:ring-offset-1 transition-all cursor-pointer"
+              >
                 <img src={run.input.imageUrl} alt="Input" className="w-full h-full object-cover" />
-              </div>
+              </button>
             )}
             {run.input.imageUrl2 && (
-              <div className="w-6 h-6 rounded border border-gray-200 bg-gray-100 overflow-hidden">
+              <button 
+                type="button"
+                onClick={() => setPreviewImageUrl(run.input.imageUrl2)}
+                className="w-6 h-6 rounded border border-gray-200 bg-gray-100 overflow-hidden hover:ring-2 hover:ring-indigo-400 hover:ring-offset-1 transition-all cursor-pointer"
+              >
                 <img src={run.input.imageUrl2} alt="Input 2" className="w-full h-full object-cover" />
-              </div>
+              </button>
             )}
             {run.input.image1Url && (
-              <div className="w-6 h-6 rounded border border-gray-200 bg-gray-100 overflow-hidden">
+              <button 
+                type="button"
+                onClick={() => setPreviewImageUrl(run.input.image1Url)}
+                className="w-6 h-6 rounded border border-gray-200 bg-gray-100 overflow-hidden hover:ring-2 hover:ring-indigo-400 hover:ring-offset-1 transition-all cursor-pointer"
+              >
                 <img src={run.input.image1Url} alt="Input" className="w-full h-full object-cover" />
-              </div>
+              </button>
             )}
             {run.input.image2Url && (
-              <div className="w-6 h-6 rounded border border-gray-200 bg-gray-100 overflow-hidden">
+              <button 
+                type="button"
+                onClick={() => setPreviewImageUrl(run.input.image2Url)}
+                className="w-6 h-6 rounded border border-gray-200 bg-gray-100 overflow-hidden hover:ring-2 hover:ring-indigo-400 hover:ring-offset-1 transition-all cursor-pointer"
+              >
                 <img src={run.input.image2Url} alt="Input 2" className="w-full h-full object-cover" />
-              </div>
+              </button>
             )}
           </div>
         )}
 
-        {/* Action buttons for stuck runs (no outputs yet) */}
-        {videoOutputs.length === 0 && (run.status === 'running' || run.status === 'pending' || run.status === 'failed') && (
-          <div className="flex gap-1.5 mt-2">
+        {/* Action buttons - Logs for runs without outputs, Delete always available */}
+        <div className="flex gap-1.5 mt-2">
+          {/* Logs button - show for stuck runs or failed runs */}
+          {(mediaOutputs.length === 0 || run.status === 'failed') && (
             <button
               onClick={() => setLogsModalOpen(true)}
               className="flex-1 inline-flex items-center justify-center gap-1 text-[10px] px-2 py-1.5 rounded-md border border-gray-200 text-gray-600 hover:bg-gray-50 hover:text-gray-800 transition-colors"
@@ -899,27 +997,31 @@ function RunCard({ run, runGroup, onRecreate }: { run: Run; runGroup: Run[]; onR
               </svg>
               Logs
             </button>
-            <button
-              onClick={handleDelete}
-              disabled={deleting}
-              className="flex-1 inline-flex items-center justify-center gap-1 text-[10px] px-2 py-1.5 rounded-md border border-red-200 text-red-600 hover:bg-red-50 hover:border-red-300 transition-colors disabled:opacity-50"
-            >
-              {deleting ? (
-                <svg className="animate-spin h-2.5 w-2.5" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
-                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
-                  <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
-                </svg>
-              ) : (
-                <svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M3 6h18"></path>
-                  <path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"></path>
-                  <path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"></path>
-                </svg>
-              )}
-              Delete
-            </button>
-          </div>
-        )}
+          )}
+          {/* Delete run button - always visible */}
+          <button
+            onClick={handleDelete}
+            disabled={deleting}
+            className={`inline-flex items-center justify-center gap-1 text-[10px] px-2 py-1.5 rounded-md border border-gray-200 text-gray-500 hover:bg-red-50 hover:border-red-200 hover:text-red-600 transition-colors disabled:opacity-50 ${
+              mediaOutputs.length === 0 || run.status === 'failed' ? 'flex-1' : 'w-full'
+            }`}
+            title="Delete run"
+          >
+            {deleting ? (
+              <svg className="animate-spin h-2.5 w-2.5" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
+                <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+              </svg>
+            ) : (
+              <svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M3 6h18"></path>
+                <path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"></path>
+                <path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"></path>
+              </svg>
+            )}
+            Delete Run
+          </button>
+        </div>
       </div>
 
       {/* Logs Modal */}
@@ -975,6 +1077,38 @@ function RunCard({ run, runGroup, onRecreate }: { run: Run; runGroup: Run[]; onR
                 />
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Image Preview Modal */}
+      {previewImageUrl && (
+        <div 
+          className="fixed inset-0 z-[100] bg-black/80 backdrop-blur-sm flex items-center justify-center p-8"
+          onClick={() => setPreviewImageUrl(null)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') setPreviewImageUrl(null);
+          }}
+        >
+          <div className="relative max-w-2xl max-h-[80vh] rounded-xl overflow-hidden shadow-2xl bg-gray-900">
+            <img 
+              src={previewImageUrl} 
+              alt="Input preview" 
+              className="max-w-full max-h-[80vh] object-contain"
+            />
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setPreviewImageUrl(null);
+              }}
+              className="absolute top-3 right-3 w-8 h-8 flex items-center justify-center rounded-full bg-black/50 text-white hover:bg-black/70 transition-colors"
+              aria-label="Close preview"
+            >
+              <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M18 6L6 18M6 6l12 12" />
+              </svg>
+            </button>
           </div>
         </div>
       )}
@@ -1613,7 +1747,9 @@ function OutputThumbnail({
   onRecreate,
   onShowLogs,
   onDelete,
+  onUseAsInput,
   deleting = false,
+  workflowLabel,
 }: { 
   output: GenerationOutput;
   isFullWidth?: boolean;
@@ -1621,10 +1757,13 @@ function OutputThumbnail({
   onRecreate?: () => void;
   onShowLogs?: () => void;
   onDelete?: () => void;
+  onUseAsInput?: (url: string, kind: 'video' | 'image') => void;
   deleting?: boolean;
+  workflowLabel?: string;
 }) {
   const [isHovered, setIsHovered] = React.useState(false);
   const [isLiked, setIsLiked] = React.useState(!!output.likedAt);
+  const [detailModalOpen, setDetailModalOpen] = React.useState(false);
 
   const toggleHeart = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -1655,11 +1794,8 @@ function OutputThumbnail({
       // Portrait: fixed height, auto width
       return 'h-[400px] w-auto flex-shrink-0';
     }
-    if (isFullWidth) {
-      // Single landscape video: max width with reasonable height
-      return 'w-full max-h-[500px]';
-    }
-    // Multiple landscape videos: fit within grid cell
+    // Landscape videos: always 50% width so 2 fit perfectly with no layout shift
+    // The grid-cols-2 parent handles the 50/50 split
     return 'w-full max-h-[400px]';
   };
 
@@ -1670,8 +1806,11 @@ function OutputThumbnail({
         onMouseEnter={() => setIsHovered(true)}
         onMouseLeave={() => setIsHovered(false)}
       >
-        <div className="transition-opacity duration-200 focus-ring !opacity-100 w-full h-full rounded-lg overflow-hidden bg-gray-100 relative">
-          <div className="relative w-full h-full">
+        <div 
+          className="transition-opacity duration-200 focus-ring !opacity-100 w-full h-full rounded-lg overflow-hidden bg-gray-100 relative cursor-pointer"
+          onClick={() => setDetailModalOpen(true)}
+        >
+          <div className="relative w-auto h-full">
             {output.thumbnailUrl && (
               <img
                 src={output.thumbnailUrl}
@@ -1735,27 +1874,37 @@ function OutputThumbnail({
                 <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path>
               </svg>
             </button>
-            <button
-              aria-label="Download"
-              className="relative inline-flex items-center justify-center whitespace-nowrap font-medium transition-colors duration-75 focus-ring rounded-md text-xs p-0 h-6 w-6 shadow-sm pointer-events-auto backdrop-blur-md bg-white/90 hover:bg-gray-100/90"
-            >
-              <svg
-                xmlns="http://www.w3.org/2000/svg"
-                width="24"
-                height="24"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                className="w-3 h-3"
+            {onUseAsInput && (
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  // Use the best available URL for this output
+                  const urlToUse = output.kind === 'video' 
+                    ? (output.meta?.videoUrl || output.url) 
+                    : output.url;
+                  onUseAsInput(urlToUse, output.kind as 'video' | 'image');
+                }}
+                aria-label="Use as input for new run"
+                title="Use as input for new run"
+                className="relative inline-flex items-center justify-center whitespace-nowrap font-medium transition-colors duration-75 focus-ring rounded-md text-xs p-0 h-6 w-6 shadow-sm pointer-events-auto backdrop-blur-md bg-white/90 hover:bg-indigo-50 hover:text-indigo-600"
               >
-                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-                <polyline points="7 10 12 15 17 10"></polyline>
-                <line x1="12" x2="12" y1="15" y2="3"></line>
-              </svg>
-            </button>
+                <svg
+                  xmlns="http://www.w3.org/2000/svg"
+                  width="24"
+                  height="24"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  className="w-3 h-3"
+                >
+                  <path d="M12 5v14"></path>
+                  <path d="M5 12h14"></path>
+                </svg>
+              </button>
+            )}
           </div>
           {onDelete && (
             <button
@@ -1789,7 +1938,10 @@ function OutputThumbnail({
           >
             {onRecreate && (
               <button
-                onClick={onRecreate}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onRecreate();
+                }}
                 className="inline-flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-md bg-white/90 hover:bg-white text-gray-800 font-medium shadow-sm backdrop-blur-sm transition-colors"
               >
                 <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -1819,6 +1971,227 @@ function OutputThumbnail({
           </div>
         )}
       </div>
+
+      {/* Full-screen Detail Modal */}
+      {detailModalOpen && (
+        <div 
+          className="fixed inset-0 z-[100] bg-black/90 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setDetailModalOpen(false);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') setDetailModalOpen(false);
+          }}
+          tabIndex={-1}
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="relative w-full max-w-6xl h-[90vh] bg-gray-900 rounded-2xl border border-gray-700 shadow-2xl flex overflow-hidden">
+            {/* Close button */}
+            <button
+              onClick={() => setDetailModalOpen(false)}
+              className="absolute top-4 right-4 z-10 w-10 h-10 flex items-center justify-center rounded-full bg-black/50 text-white hover:bg-black/70 transition-colors"
+              aria-label="Close"
+            >
+              <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M18 6L6 18M6 6l12 12" />
+              </svg>
+            </button>
+
+            {/* Main content - Large preview */}
+            <div className="flex-1 flex items-center justify-center p-8 bg-black/30">
+              {output.kind === 'video' ? (
+                <video
+                  key={`modal-${videoUrl}`}
+                  src={videoUrl}
+                  className="max-w-full max-h-full rounded-lg shadow-2xl"
+                  autoPlay
+                  loop
+                  playsInline
+                  controls
+                />
+              ) : (
+                <img
+                  src={output.url}
+                  alt="Generated output"
+                  className="max-w-full max-h-full rounded-lg shadow-2xl object-contain"
+                />
+              )}
+            </div>
+
+            {/* Sidebar - Details */}
+            <div className="w-80 flex-shrink-0 bg-gray-900 border-l border-gray-700 flex flex-col">
+              {/* Header */}
+              <div className="p-6 border-b border-gray-700">
+                <h2 className="text-lg font-semibold text-white mb-1">
+                  {workflowLabel || 'Generated Output'}
+                </h2>
+                <p className="text-sm text-gray-400">
+                  {output.kind === 'video' ? 'Video' : 'Image'} • {aspectRatio}
+                </p>
+              </div>
+
+              {/* Details */}
+              <div className="flex-1 p-6 overflow-y-auto space-y-6">
+                {/* Metadata */}
+                <div className="space-y-3">
+                  <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wide">Details</h3>
+                  
+                  {output.meta?.provider && (
+                    <div className="flex justify-between text-sm">
+                      <span className="text-gray-400">Provider</span>
+                      <span className="text-white capitalize">{output.meta.provider}</span>
+                    </div>
+                  )}
+                  
+                  {output.meta?.model && (
+                    <div className="flex justify-between text-sm">
+                      <span className="text-gray-400">Model</span>
+                      <span className="text-white font-mono text-xs">{output.meta.model}</span>
+                    </div>
+                  )}
+                  
+                  {output.meta?.resolution && (
+                    <div className="flex justify-between text-sm">
+                      <span className="text-gray-400">Resolution</span>
+                      <span className="text-white">{output.meta.resolution}</span>
+                    </div>
+                  )}
+                  
+                  {output.meta?.duration && (
+                    <div className="flex justify-between text-sm">
+                      <span className="text-gray-400">Duration</span>
+                      <span className="text-white">{output.meta.duration}s</span>
+                    </div>
+                  )}
+
+                  {output.createdAt && (
+                    <div className="flex justify-between text-sm">
+                      <span className="text-gray-400">Created</span>
+                      <span className="text-white">
+                        {new Date(output.createdAt).toLocaleDateString('en-US', {
+                          month: 'short',
+                          day: 'numeric',
+                          hour: 'numeric',
+                          minute: '2-digit',
+                        })}
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                {/* Prompt if available */}
+                {output.meta?.prompt && (
+                  <div className="space-y-2">
+                    <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wide">Prompt</h3>
+                    <p className="text-sm text-gray-300 bg-gray-800/50 rounded-lg p-3 leading-relaxed">
+                      {output.meta.prompt}
+                    </p>
+                  </div>
+                )}
+              </div>
+
+              {/* Action buttons */}
+              <div className="p-6 border-t border-gray-700 space-y-3">
+                {/* Primary actions */}
+                <div className="grid grid-cols-2 gap-3">
+                  {onRecreate && (
+                    <button
+                      onClick={() => {
+                        setDetailModalOpen(false);
+                        onRecreate();
+                      }}
+                      className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium transition-colors"
+                    >
+                      <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/>
+                        <path d="M3 3v5h5"/>
+                        <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/>
+                        <path d="M16 16h5v5"/>
+                      </svg>
+                      Recreate
+                    </button>
+                  )}
+                  
+                  <a
+                    href={output.kind === 'video' ? videoUrl : output.url}
+                    download
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-gray-700 hover:bg-gray-600 text-white text-sm font-medium transition-colors"
+                  >
+                    <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                      <polyline points="7 10 12 15 17 10"/>
+                      <line x1="12" x2="12" y1="15" y2="3"/>
+                    </svg>
+                    Download
+                  </a>
+                </div>
+
+                {/* Secondary actions */}
+                <div className="grid grid-cols-2 gap-3">
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      toggleHeart(e);
+                    }}
+                    className={`flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-sm font-medium transition-colors ${
+                      isLiked 
+                        ? 'bg-pink-600 hover:bg-pink-700 text-white' 
+                        : 'bg-gray-800 hover:bg-gray-700 text-gray-300 hover:text-white'
+                    }`}
+                  >
+                    <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill={isLiked ? "currentColor" : "none"} stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/>
+                    </svg>
+                    {isLiked ? 'Favorited' : 'Favorite'}
+                  </button>
+
+                  {output.kind === 'video' && (
+                    <button
+                      onClick={() => {
+                        // TODO: Implement trim video feature
+                        alert('Trim Video feature coming soon!');
+                      }}
+                      className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-gray-800 hover:bg-gray-700 text-gray-300 hover:text-white text-sm font-medium transition-colors"
+                    >
+                      <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                        <circle cx="6" cy="6" r="3"/>
+                        <circle cx="6" cy="18" r="3"/>
+                        <line x1="20" y1="4" x2="8.12" y2="15.88"/>
+                        <line x1="14.47" y1="14.48" x2="20" y2="20"/>
+                        <line x1="8.12" y1="8.12" x2="12" y2="12"/>
+                      </svg>
+                      Trim Video
+                    </button>
+                  )}
+                </div>
+
+                {/* Use as Input button */}
+                {onUseAsInput && (
+                  <button
+                    onClick={() => {
+                      setDetailModalOpen(false);
+                      const urlToUse = output.kind === 'video' 
+                        ? (output.meta?.videoUrl || output.url) 
+                        : output.url;
+                      onUseAsInput(urlToUse, output.kind as 'video' | 'image');
+                    }}
+                    className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-medium transition-colors"
+                  >
+                    <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M12 5v14"/>
+                      <path d="M5 12h14"/>
+                    </svg>
+                    Use as Input for New Run
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -1834,10 +2207,12 @@ type ComposerProps = {
   primaryImages: string[];
   imagePreview: string | null;
   openCropper: () => void;
+  openPhotoSelector: (frameIndex: number) => void;
   run: () => void;
   running: boolean;
   activeRun?: Run;
   aspectOptions: RatioLabel[];
+  onRemoveImage?: (idx: number) => void;
 };
 
 function GenerationComposer({
@@ -1851,10 +2226,12 @@ function GenerationComposer({
   primaryImages,
   imagePreview,
   openCropper,
+  openPhotoSelector,
   run,
   running,
   activeRun,
   aspectOptions,
+  onRemoveImage,
 }: ComposerProps) {
   // Check if we're in "default" (no workflow selected) or "active" state
   const isDefaultState = !workflowId || !workflow;
@@ -1918,16 +2295,47 @@ function GenerationComposer({
   };
 
   // DEFAULT STATE: Clean slate, no workflow selected
+  // But we might have images if user clicked "plus" button
   if (isDefaultState) {
+    const hasImages = primaryImages.length > 0 && primaryImages.filter(Boolean).length > 0;
+    
     return (
       <div className="space-y-1.5">
         <div className="mx-auto overflow-visible rounded-2xl border border-gray-200 bg-white max-w-[544px]">
           <div className="flex flex-col gap-3 p-4">
+            
+            {/* Show images if any were added via plus button */}
+            {hasImages && (
+              <div className="flex items-start gap-2">
+                {primaryImages.filter(Boolean).map((imgUrl, idx) => (
+                  <div key={idx} className="relative w-20 h-20 rounded-lg overflow-hidden border border-gray-200 group">
+                    <img 
+                      src={imgUrl} 
+                      alt="Selected" 
+                      className="w-full h-full object-cover"
+                    />
+                    {onRemoveImage && (
+                      <button
+                        onClick={() => onRemoveImage(idx)}
+                        className="absolute top-1 right-1 w-5 h-5 rounded-full bg-black/60 hover:bg-black/80 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
+                      >
+                        <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                          <path d="M18 6L6 18M6 6l12 12"/>
+                        </svg>
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+
             {/* Placeholder prompt area */}
             <div className="w-full">
               <textarea
                 disabled
-                placeholder="Select a model to continue..."
+                placeholder={hasImages 
+                  ? "Now select a model below to continue..." 
+                  : "Select a model to continue..."}
                 rows={2}
                 className="w-full resize-none bg-gray-50 px-3 py-2 text-sm font-medium text-slate-400 outline-none rounded-lg border border-gray-100 cursor-not-allowed"
               />
@@ -1942,20 +2350,14 @@ function GenerationComposer({
               />
 
               <div className="flex items-center gap-1.5">
-                <div className="flex h-9 items-center gap-1.5 rounded-full bg-gray-100 pl-2.5 pr-0.5 text-slate-400">
-                  <div className="flex items-center gap-1 text-xs font-medium">
-                    <Icon.Sparkles className="ml-0.5 h-3 w-3" />
-                    <span>321 left</span>
-                  </div>
-                  <button
-                    type="button"
-                    aria-label="Generate"
-                    disabled
-                    className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-slate-300 text-white shadow-sm cursor-not-allowed"
-                  >
-                    <Icon.ArrowUp className="h-3 w-3" />
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  aria-label="Generate"
+                  disabled
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-slate-300 text-white shadow-sm cursor-not-allowed"
+                >
+                  <Icon.ArrowUp className="h-3 w-3" />
+                </button>
               </div>
             </div>
           </div>
@@ -1975,7 +2377,14 @@ function GenerationComposer({
               <ImageRefsCard 
                 key={idx}
                 aspect={aspectValue} 
-                onClick={openCropper}
+                onClick={() => {
+                  // If frame has no image, open photo selector; otherwise open cropper
+                  if (!primaryImages[idx]) {
+                    openPhotoSelector(idx);
+                  } else {
+                    openCropper();
+                  }
+                }}
                 label={frameInputs > 1 ? `Frame ${idx + 1}` : 'Frame cropper'}
                 hasImage={!!primaryImages[idx]}
                 imageUrl={primaryImages[idx] || undefined}
@@ -2124,30 +2533,27 @@ function ImageRefsCard({
           />
           <div className="absolute inset-0 bg-black/20 opacity-0 transition-opacity group-hover:opacity-100" />
           {onDelete && (
-            <div
-              role="button"
-              tabIndex={0}
+            <button
+              type="button"
               onClick={e => {
                 e.stopPropagation();
+                e.preventDefault();
                 onDelete();
               }}
-              onKeyDown={e => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  onDelete();
-                }
-              }}
-              className="absolute top-1 right-1 inline-flex h-5 w-5 items-center justify-center rounded-full bg-white/90 text-gray-700 shadow hover:bg-white opacity-0 transition-opacity group-hover:opacity-100 cursor-pointer"
+              className="absolute z-20 top-1 right-1 inline-flex h-5 w-5 items-center justify-center rounded-full bg-white/90 text-gray-700 shadow hover:bg-white opacity-0 transition-opacity group-hover:opacity-100 cursor-pointer"
               aria-label="Remove image"
             >
               ×
-            </div>
+            </button>
           )}
         </>
       ) : null}
-      <Icon.Layers className={`h-4 w-4 ${hasImage ? 'text-green-500 group-hover:text-green-700' : 'text-gray-400 group-hover:text-gray-600'}`} />
-      <span className={`whitespace-nowrap ${hasImage ? 'text-green-700' : 'text-slate-600'}`}>{label}</span>
+      {!imageUrl && (
+        <>
+          <Icon.Layers className="h-4 w-4 text-gray-400 group-hover:text-gray-600" />
+          <span className="whitespace-nowrap text-slate-600">{label}</span>
+        </>
+      )}
     </div>
   );
 }
@@ -2284,21 +2690,15 @@ function ComposerFooter({
       </div>
 
       <div className="flex items-center gap-1.5">
-        <div className="flex h-9 items-center gap-1.5 rounded-full bg-gray-100 pl-2.5 pr-0.5 text-slate-700">
-          <div className="flex items-center gap-1 text-xs font-medium">
-            <Icon.Sparkles className="ml-0.5 h-3 w-3" />
-            <span>321 left</span>
-          </div>
-          <button
-            type="button"
-            aria-label="Generate"
-            className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-slate-900 text-white shadow-sm transition-colors hover:bg-slate-800 disabled:opacity-50 disabled:cursor-not-allowed"
-            onClick={onRun}
-            disabled={running || !isActive}
-          >
-            <Icon.ArrowUp className="h-3 w-3" />
-          </button>
-        </div>
+        <button
+          type="button"
+          aria-label="Generate"
+          className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-slate-900 text-white shadow-sm transition-colors hover:bg-slate-800 disabled:opacity-50 disabled:cursor-not-allowed"
+          onClick={onRun}
+          disabled={running || !isActive}
+        >
+          <Icon.ArrowUp className="h-3 w-3" />
+        </button>
       </div>
     </div>
   );
@@ -2579,6 +2979,10 @@ function WorkflowBrowseButton({
     setOpen(false);
   };
 
+  // Get selected workflow's label if one is selected
+  const selectedWorkflow = workflowId ? workflows.find(w => w.id === workflowId) : null;
+  const buttonLabel = selectedWorkflow?.meta?.label || 'Browse workflows';
+
   return (
     <div className="relative" ref={ref}>
       <button
@@ -2587,7 +2991,7 @@ function WorkflowBrowseButton({
         onClick={() => setOpen(prev => !prev)}
       >
         <Icon.Layers className="h-4 w-4" />
-        <span>Browse workflows</span>
+        <span className="max-w-[180px] truncate">{buttonLabel}</span>
         <svg className="h-3 w-3 opacity-60" fill="none" viewBox="0 0 24 24" stroke="currentColor">
           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
         </svg>
@@ -2605,7 +3009,7 @@ function WorkflowBrowseButton({
           <div className="max-h-72 overflow-y-auto">
             {workflows.map((w) => (
               <button
-                key={w.id}
+                key={w._id || w.id}
                 type="button"
                 className={`flex w-full items-center gap-3 px-3 py-2.5 text-left transition-colors hover:bg-gray-50 ${
                   w.id === workflowId ? 'bg-gray-50' : ''
@@ -2685,7 +3089,7 @@ function WorkflowInfoButton({
           <div className="max-h-72 overflow-y-auto">
             {workflows.map((w) => (
               <button
-                key={w.id}
+                key={w._id || w.id}
                 type="button"
                 className={`flex w-full items-center gap-3 px-3 py-2.5 text-left transition-colors hover:bg-gray-50 ${
                   w.id === workflowId ? 'bg-gray-50' : ''

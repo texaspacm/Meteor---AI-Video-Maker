@@ -224,6 +224,23 @@ export function workflowToReactFlow(workflow: CustomWorkflowDefinition): {
   // Create workflow nodes
   workflow.nodes.forEach((wfNode, idx) => {
     const nodeConfig = getNodeTypeConfig(wfNode.type);
+    
+    // Separate literal values from reference expressions in inputs
+    const inputLiterals: Record<string, string> = {};
+    
+    Object.entries(wfNode.inputs || {}).forEach(([inputKey, expr]) => {
+      if (typeof expr !== 'string') return;
+      
+      // Check if it's a reference (starts with $input. or contains a dot for node.output)
+      const isReference = expr.startsWith('$input.') || 
+        (expr.includes('.') && !expr.includes(' ')); // Contains dot but not a sentence
+      
+      if (!isReference) {
+        // This is a literal value (actual prompt text)
+        inputLiterals[inputKey] = expr;
+      }
+    });
+
     nodes.push({
       id: wfNode.id,
       type: 'workflowNode',
@@ -235,12 +252,22 @@ export function workflowToReactFlow(workflow: CustomWorkflowDefinition): {
         inputs: nodeConfig.inputs,
         outputs: nodeConfig.outputs,
         config: { ...nodeConfig.defaultConfig, ...wfNode.config },
+        inputLiterals, // Store literal prompts/values separately
       },
     });
 
-    // Create edges from inputs
+    // Create edges from inputs (only for references that have matching handles)
+    // Get the valid input handle names for this node type
+    const validInputHandles = nodeConfig.inputs.map(i => i.name);
+    
     Object.entries(wfNode.inputs || {}).forEach(([inputKey, expr]) => {
       if (typeof expr !== 'string') return;
+
+      // Skip creating edge if the target node doesn't have a matching input handle
+      // (e.g., aspectRatio, resolution, duration are passed as config, not visual connections)
+      if (!validInputHandles.includes(inputKey)) {
+        return;
+      }
 
       let sourceId: string;
       let sourceHandle: string;
@@ -248,11 +275,13 @@ export function workflowToReactFlow(workflow: CustomWorkflowDefinition): {
       if (expr.startsWith('$input.')) {
         sourceId = 'input';
         sourceHandle = expr.slice('$input.'.length);
-      } else if (expr.includes('.')) {
+      } else if (expr.includes('.') && !expr.includes(' ')) {
+        // Only treat as reference if it looks like "nodeId.outputKey" (no spaces)
         const [nodeId, outputKey] = expr.split('.');
         sourceId = nodeId;
         sourceHandle = outputKey;
       } else {
+        // This is a literal value, skip edge creation
         return;
       }
 
@@ -312,8 +341,9 @@ export function reactFlowToWorkflow(
     },
     nodes: workflowNodes.map((node) => {
       const inputs: Record<string, string> = {};
+      const nodeData = node.data as any;
 
-      // Build inputs from edges
+      // Build inputs from edges (references)
       (edgesByTarget[node.id] || []).forEach((edge) => {
         const inputKey = edge.targetHandle || 'input';
         if (edge.source === 'input') {
@@ -323,11 +353,27 @@ export function reactFlowToWorkflow(
         }
       });
 
+      // Add literal input values (prompts stored as direct text)
+      // These can come from either inputLiterals or from config._inputLiterals (when edited via ConfigPanel)
+      const inputLiterals = nodeData.config?._inputLiterals || nodeData.inputLiterals || {};
+      Object.entries(inputLiterals).forEach(([key, value]) => {
+        if (typeof value === 'string' && value.trim()) {
+          // Only add if not already set by an edge (edges take precedence)
+          if (!inputs[key]) {
+            inputs[key] = value;
+          }
+        }
+      });
+
+      // Clean up the config - remove the _inputLiterals helper property
+      const cleanConfig = { ...nodeData.config };
+      delete cleanConfig._inputLiterals;
+
       return {
         id: node.id,
-        type: (node.data as any).nodeType,
+        type: nodeData.nodeType,
         inputs,
-        config: (node.data as any).config || {},
+        config: cleanConfig,
       };
     }),
   };

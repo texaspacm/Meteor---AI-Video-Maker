@@ -56,11 +56,31 @@ export const WorkflowEditor: React.FC<WorkflowEditorProps> = ({
   onClose,
 }) => {
   // Subscribe to saved workflows
-  const { savedWorkflows, isLoading } = useTracker(() => {
-    const handle = Meteor.subscribe('customWorkflows.all');
+  const { savedWorkflows, isLoading, subError } = useTracker(() => {
+    const handle = Meteor.subscribe('customWorkflows.all', {
+      onStop: (error: any) => {
+        if (error) {
+          console.error('❌ [WorkflowEditor] Subscription stopped with error:', error);
+        }
+      },
+      onReady: () => {
+        console.log('✅ [WorkflowEditor] Subscription ready!');
+      },
+    });
+    
+    const ready = handle.ready();
+    const workflows = CustomWorkflows.find({}, { sort: { updatedAt: -1 } }).fetch();
+    
+    console.log('📊 [WorkflowEditor] Subscription state:', { 
+      ready, 
+      workflowCount: workflows.length,
+      subscriptionId: handle.subscriptionId,
+    });
+    
     return {
-      savedWorkflows: CustomWorkflows.find({}, { sort: { updatedAt: -1 } }).fetch(),
-      isLoading: !handle.ready(),
+      savedWorkflows: workflows,
+      isLoading: !ready,
+      subError: null,
     };
   }, []);
 
@@ -148,6 +168,17 @@ export const WorkflowEditor: React.FC<WorkflowEditorProps> = ({
     }
   }, []);
 
+  // Reset a system workflow to its default definition
+  const handleResetWorkflow = useCallback(async (workflowId: string) => {
+    if (!confirm('Reset this workflow to its default definition? Any customizations will be lost.')) return;
+    try {
+      await Meteor.callAsync('customWorkflows.reset', workflowId);
+      alert('Workflow reset to default successfully!');
+    } catch (error: any) {
+      alert(`Failed to reset: ${error.message}`);
+    }
+  }, []);
+
   // Handle new connections
   const onConnect = useCallback(
     (params: Connection) => {
@@ -192,14 +223,43 @@ export const WorkflowEditor: React.FC<WorkflowEditorProps> = ({
   const updateNodeConfig = useCallback(
     (nodeId: string, config: Record<string, any>) => {
       setNodes((nds) =>
-        nds.map((node) =>
-          node.id === nodeId
-            ? { ...node, data: { ...node.data, config } }
-            : node
-        )
+        nds.map((node) => {
+          if (node.id !== nodeId) return node;
+          
+          // If _inputLiterals is being updated, also update inputLiterals in data
+          const newInputLiterals = config._inputLiterals 
+            ? { ...(node.data as any).inputLiterals, ...config._inputLiterals }
+            : (node.data as any).inputLiterals;
+          
+          return { 
+            ...node, 
+            data: { 
+              ...node.data, 
+              config,
+              inputLiterals: newInputLiterals,
+            } 
+          };
+        })
       );
+      // Update selected node if it's the one being edited
+      if (selectedNode?.id === nodeId) {
+        setSelectedNode((prev) => {
+          if (!prev) return prev;
+          const newInputLiterals = config._inputLiterals 
+            ? { ...(prev.data as any).inputLiterals, ...config._inputLiterals }
+            : (prev.data as any).inputLiterals;
+          return {
+            ...prev,
+            data: {
+              ...prev.data,
+              config,
+              inputLiterals: newInputLiterals,
+            },
+          };
+        });
+      }
     },
-    [setNodes]
+    [setNodes, selectedNode]
   );
 
   // Delete node
@@ -519,12 +579,21 @@ export const WorkflowEditor: React.FC<WorkflowEditorProps> = ({
                       className="group flex items-center gap-3 p-3 rounded-lg bg-slate-700/50 hover:bg-slate-700 transition-colors cursor-pointer"
                       onClick={() => loadWorkflow(wf)}
                     >
-                      <div className="w-10 h-10 rounded-lg bg-slate-600 flex items-center justify-center text-lg">
-                        🔧
+                      <div className={`w-10 h-10 rounded-lg flex items-center justify-center text-lg ${
+                        wf.isSystemWorkflow 
+                          ? 'bg-violet-600/30 border border-violet-500/50' 
+                          : 'bg-slate-600'
+                      }`}>
+                        {wf.isSystemWorkflow ? '⚙️' : '🔧'}
                       </div>
                       <div className="flex-1 min-w-0">
-                        <div className="text-sm font-medium text-slate-200 truncate">
+                        <div className="text-sm font-medium text-slate-200 truncate flex items-center gap-2">
                           {wf.meta?.label || 'Untitled'}
+                          {wf.isSystemWorkflow && (
+                            <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-violet-500/20 text-violet-300 border border-violet-500/30">
+                              System
+                            </span>
+                          )}
                         </div>
                         <div className="text-xs text-slate-500 flex items-center gap-2">
                           <span>{wf.nodes?.length || 0} nodes</span>
@@ -538,16 +607,29 @@ export const WorkflowEditor: React.FC<WorkflowEditorProps> = ({
                           )}
                         </div>
                       </div>
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleDeleteWorkflow(wf._id!);
-                        }}
-                        className="opacity-0 group-hover:opacity-100 p-1.5 rounded-lg text-slate-400 hover:text-red-400 hover:bg-red-500/10 transition-all"
-                        title="Delete workflow"
-                      >
-                        🗑️
-                      </button>
+                      {wf.isSystemWorkflow ? (
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleResetWorkflow(wf.id);
+                          }}
+                          className="opacity-0 group-hover:opacity-100 p-1.5 rounded-lg text-slate-400 hover:text-amber-400 hover:bg-amber-500/10 transition-all"
+                          title="Reset to default"
+                        >
+                          🔄
+                        </button>
+                      ) : (
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleDeleteWorkflow(wf._id!);
+                          }}
+                          className="opacity-0 group-hover:opacity-100 p-1.5 rounded-lg text-slate-400 hover:text-red-400 hover:bg-red-500/10 transition-all"
+                          title="Delete workflow"
+                        >
+                          🗑️
+                        </button>
+                      )}
                     </div>
                   ))}
                 </div>

@@ -156,3 +156,8 @@ export const NodePalette: React.FC<NodePaletteProps> = ({ onAddNode }) => {
 };
 
 
+
+
+
+
+

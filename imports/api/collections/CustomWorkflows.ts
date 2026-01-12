@@ -34,6 +34,8 @@ export interface CustomWorkflowDefinition {
   updatedAt: Date;
   isPublic: boolean;
   version: number;
+  // System workflow flag - true for workflows seeded from code definitions
+  isSystemWorkflow?: boolean;
 }
 
 export const CustomWorkflows = new Mongo.Collection<CustomWorkflowDefinition>('customWorkflows');

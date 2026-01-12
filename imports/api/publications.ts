@@ -67,13 +67,15 @@ Meteor.publish('usage.byRuns', function (runIds: string[]) {
 
 // Custom Workflows publications
 Meteor.publish('customWorkflows.all', function () {
-  // Return public workflows and user's own workflows
-  return CustomWorkflows.find({
+  const query = {
     $or: [
       { isPublic: true },
       { createdBy: this.userId },
     ],
-  }, {
+  };
+  
+  // Return public workflows and user's own workflows
+  return CustomWorkflows.find(query, {
     sort: { updatedAt: -1 },
   });
 });
